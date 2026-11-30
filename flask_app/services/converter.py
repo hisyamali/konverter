@@ -1151,6 +1151,14 @@ def _to_number_from_token(token):
     if not token:
         return None
 
+    # Buang pecahan ",00"/".00" lebih dulu. Tanpa ini, format yang memakai
+    # pemisah yang sama untuk ribuan dan desimal (mis. 150.000.00 atau
+    # 150,000,00) terbaca salah atau gagal dibaca sebagai angka.
+    if len(token) >= 3 and token[-3:] in {",00", ".00"}:
+        token = token[:-3]
+        if not token:
+            return None
+
     lowered_token = token.lower()
 
     if "e" in lowered_token:
