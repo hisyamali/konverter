@@ -41,9 +41,6 @@ TEXT_SALDO_X = (420, 510)
 TEXT_REF_X = (510, 590)
 TEXT_HEADER = ["Tanggal", "Keterangan", "Debet", "Kredit", "Saldo", "No. Referensi"]
 TEXT_ROW_Y_TOLERANCE = 3
-# Keterangan bisa berada di atas / sejajar / di bawah baris tanggal. Baris yang
-# lebih jauh dari ini adalah kop/footer halaman, bukan bagian dari transaksi.
-TEXT_DESC_ANCHOR_MAX_DISTANCE = 12
 
 _WORKER_PDF = None
 
@@ -145,56 +142,87 @@ def _extract_text_page(page):
             if TEXT_DESC_X_MIN <= word["x0"] < TEXT_DESC_X_MAX
         )
 
-    transactions = []
-    anchors = []
-    description_lines = []
-
-    # Kumpulkan semua anchor dulu: baris keterangan bisa berada di atas
-    # transaksi yang menjadi induknya, sehingga anchor itu belum ada saat
-    # baris tersebut dibaca.
+    clusters = []
     for cluster in word_clusters:
         tokens = sorted(cluster["words"], key=lambda word: word["x0"])
         if not tokens:
-            continue
-
-        first_token = tokens[0]
-        if date_pattern.match(first_token["text"]) and first_token["x0"] < TEXT_DATE_X_MAX:
-            description = _description_in(tokens)
-            transaction = {
-                "date": first_token["text"],
-                "debet": _amount_in(tokens, TEXT_DEBET_X),
-                "kredit": _amount_in(tokens, TEXT_KREDIT_X),
-                "saldo": _amount_in(tokens, TEXT_SALDO_X),
-                "ref": _amount_in(tokens, TEXT_REF_X),
-                "desc_lines": [(cluster["y"], description)] if description else [],
-            }
-            transactions.append(transaction)
-            anchors.append((cluster["y"], transaction))
             continue
 
         line_text = " ".join(word["text"] for word in tokens)
         if re.match(r"Page:", line_text):
             continue
 
-        description = _description_in(tokens)
-        if description:
-            description_lines.append((cluster["y"], description))
+        first_token = tokens[0]
+        clusters.append(
+            {
+                "y": cluster["y"],
+                "tokens": tokens,
+                "is_date": bool(
+                    date_pattern.match(first_token["text"])
+                    and first_token["x0"] < TEXT_DATE_X_MAX
+                ),
+                "description": _description_in(tokens),
+            }
+        )
 
-    for line_y, description in description_lines:
-        if not anchors:
+    # Baris judul kolom menandai awal tabel. Teks di atasnya adalah kop halaman
+    # (Nama/Rekening/Laporan) yang bukan bagian dari transaksi.
+    header_y = None
+    for cluster in clusters:
+        texts = {word["text"] for word in cluster["tokens"]}
+        if "Tanggal" in texts and "Keterangan" in texts:
+            header_y = cluster["y"]
             break
 
-        anchor_y, anchor = min(anchors, key=lambda item: abs(item[0] - line_y))
-        if abs(anchor_y - line_y) <= TEXT_DESC_ANCHOR_MAX_DISTANCE:
-            anchor["desc_lines"].append((line_y, description))
+    date_indexes = [
+        index for index, cluster in enumerate(clusters) if cluster["is_date"]
+    ]
+    description_lines = {index: [] for index in date_indexes}
 
-    for transaction in transactions:
-        transaction["desc"] = [
-            description
-            for _, description in sorted(transaction["desc_lines"], key=lambda item: item[0])
-        ]
+    for index in date_indexes:
+        if clusters[index]["description"]:
+            description_lines[index].append(
+                (clusters[index]["y"], clusters[index]["description"])
+            )
 
-    return [_finalize_text_transaction(transaction) for transaction in transactions]
+    # Sel Keterangan bisa multi-baris dan baris tanggal duduk di tengahnya,
+    # sehingga keterangan muncul di atas maupun di bawah tanggal. Tempelkan
+    # setiap baris keterangan ke baris tanggal TERDEKAT secara vertikal.
+    for index, cluster in enumerate(clusters):
+        if cluster["is_date"] or not cluster["description"]:
+            continue
+
+        if header_y is not None and cluster["y"] <= header_y:
+            continue
+
+        if not date_indexes:
+            continue
+
+        anchor = min(
+            date_indexes,
+            key=lambda candidate: abs(clusters[candidate]["y"] - cluster["y"]),
+        )
+        description_lines[anchor].append((cluster["y"], cluster["description"]))
+
+    rows = []
+    for index in date_indexes:
+        tokens = clusters[index]["tokens"]
+        transaction = {
+            "date": tokens[0]["text"],
+            "debet": _amount_in(tokens, TEXT_DEBET_X),
+            "kredit": _amount_in(tokens, TEXT_KREDIT_X),
+            "saldo": _amount_in(tokens, TEXT_SALDO_X),
+            "ref": _amount_in(tokens, TEXT_REF_X),
+            "desc": [
+                description
+                for _, description in sorted(
+                    description_lines[index], key=lambda item: item[0]
+                )
+            ],
+        }
+        rows.append(_finalize_text_transaction(transaction))
+
+    return rows
 
 
 def _finalize_text_transaction(transaction):
