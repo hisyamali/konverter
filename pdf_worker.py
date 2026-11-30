@@ -41,6 +41,9 @@ TEXT_SALDO_X = (420, 510)
 TEXT_REF_X = (510, 590)
 TEXT_HEADER = ["Tanggal", "Keterangan", "Debet", "Kredit", "Saldo", "No. Referensi"]
 TEXT_ROW_Y_TOLERANCE = 3
+# Keterangan bisa berada di atas / sejajar / di bawah baris tanggal. Baris yang
+# lebih jauh dari ini adalah kop/footer halaman, bukan bagian dari transaksi.
+TEXT_DESC_ANCHOR_MAX_DISTANCE = 12
 
 _WORKER_PDF = None
 
@@ -130,13 +133,25 @@ def _extract_text_page(page):
             word_clusters.append({"y": word["top"], "words": [word]})
 
     date_pattern = re.compile(r"^\d{2}-\d{2}-\d{4}$")
-    rows = []
-    current = None
 
     def _amount_in(tokens, bounds):
         low, high = bounds
         return " ".join(word["text"] for word in tokens if low <= word["x0"] < high)
 
+    def _description_in(tokens):
+        return " ".join(
+            word["text"]
+            for word in tokens
+            if TEXT_DESC_X_MIN <= word["x0"] < TEXT_DESC_X_MAX
+        )
+
+    transactions = []
+    anchors = []
+    description_lines = []
+
+    # Kumpulkan semua anchor dulu: baris keterangan bisa berada di atas
+    # transaksi yang menjadi induknya, sehingga anchor itu belum ada saat
+    # baris tersebut dibaca.
     for cluster in word_clusters:
         tokens = sorted(cluster["words"], key=lambda word: word["x0"])
         if not tokens:
@@ -144,33 +159,42 @@ def _extract_text_page(page):
 
         first_token = tokens[0]
         if date_pattern.match(first_token["text"]) and first_token["x0"] < TEXT_DATE_X_MAX:
-            if current is not None:
-                rows.append(_finalize_text_transaction(current))
-            current = {
+            description = _description_in(tokens)
+            transaction = {
                 "date": first_token["text"],
                 "debet": _amount_in(tokens, TEXT_DEBET_X),
                 "kredit": _amount_in(tokens, TEXT_KREDIT_X),
                 "saldo": _amount_in(tokens, TEXT_SALDO_X),
                 "ref": _amount_in(tokens, TEXT_REF_X),
-                "desc": [],
+                "desc_lines": [(cluster["y"], description)] if description else [],
             }
-            continue
-
-        if current is None:
+            transactions.append(transaction)
+            anchors.append((cluster["y"], transaction))
             continue
 
         line_text = " ".join(word["text"] for word in tokens)
         if re.match(r"Page:", line_text):
             continue
 
-        description_words = [word["text"] for word in tokens if TEXT_DESC_X_MIN <= word["x0"] < TEXT_DESC_X_MAX]
-        if description_words:
-            current["desc"].append(" ".join(description_words))
+        description = _description_in(tokens)
+        if description:
+            description_lines.append((cluster["y"], description))
 
-    if current is not None:
-        rows.append(_finalize_text_transaction(current))
+    for line_y, description in description_lines:
+        if not anchors:
+            break
 
-    return rows
+        anchor_y, anchor = min(anchors, key=lambda item: abs(item[0] - line_y))
+        if abs(anchor_y - line_y) <= TEXT_DESC_ANCHOR_MAX_DISTANCE:
+            anchor["desc_lines"].append((line_y, description))
+
+    for transaction in transactions:
+        transaction["desc"] = [
+            description
+            for _, description in sorted(transaction["desc_lines"], key=lambda item: item[0])
+        ]
+
+    return [_finalize_text_transaction(transaction) for transaction in transactions]
 
 
 def _finalize_text_transaction(transaction):
