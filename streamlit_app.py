@@ -1273,21 +1273,27 @@ def _render_full_progress(job, message, eta_line, percent, percent_display, elap
             if cancelled:
                 streamlit.caption("Membatalkan konversi...")
             else:
-                if streamlit.button(
-                    "Jalankan di latar belakang",
-                    key="konverter-progress-minimize",
-                    width="stretch",
+                with streamlit.container(
+                    key="konverter-progress-actions",
+                    horizontal=True,
+                    horizontal_alignment="center",
+                    vertical_alignment="center",
                 ):
-                    job["minimized"] = True
-                    streamlit.rerun(scope="app")
+                    if streamlit.button(
+                        "Jalankan di latar belakang",
+                        key="konverter-progress-minimize",
+                        width="stretch",
+                    ):
+                        job["minimized"] = True
+                        streamlit.rerun(scope="app")
 
-                if streamlit.button(
-                    "Batalkan konversi",
-                    key="konverter-cancel",
-                    width="stretch",
-                ):
-                    _cancel_active_job(job)
-                    streamlit.rerun()
+                    if streamlit.button(
+                        "Batalkan konversi",
+                        key="konverter-cancel",
+                        width="stretch",
+                    ):
+                        _cancel_active_job(job)
+                        streamlit.rerun()
 
 
 def _render_mini_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled) -> None:

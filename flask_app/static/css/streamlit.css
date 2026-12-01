@@ -165,22 +165,28 @@ div[data-baseweb="popover"] li {
     transform: translateY(-1px);
 }
 
-/* Tombol utama (Konversi Sekarang & Unduh) tanpa bayangan. */
+/* Tombol utama (Konversi Sekarang, Unduh, overlay progres) tanpa bayangan. */
 .st-key-konverter-convert button,
 .st-key-konverter-download button,
-[data-testid="stDownloadButton"] button {
+[data-testid="stDownloadButton"] button,
+.st-key-konverter-progress-card button,
+.st-key-konverter-progress-mini-card button {
     box-shadow: none !important;
 }
 
 .st-key-konverter-convert button:hover,
 .st-key-konverter-download button:hover,
-[data-testid="stDownloadButton"] button:hover {
+[data-testid="stDownloadButton"] button:hover,
+.st-key-konverter-progress-card button:hover,
+.st-key-konverter-progress-mini-card button:hover {
     box-shadow: none !important;
 }
 
 .st-key-konverter-convert button:disabled,
 .st-key-konverter-download button:disabled,
-[data-testid="stDownloadButton"] button:disabled {
+[data-testid="stDownloadButton"] button:disabled,
+.st-key-konverter-progress-card button:disabled,
+.st-key-konverter-progress-mini-card button:disabled {
     box-shadow: none !important;
 }
 
@@ -719,11 +725,28 @@ div[data-baseweb="popover"] li {
 
 .st-key-konverter-progress-card {
     width: min(430px, 100%);
+    margin-left: auto !important;
+    margin-right: auto !important;
+    align-self: center;
     padding: 26px;
     border-radius: 26px;
     background: var(--color-konverter-card);
     box-shadow: var(--konverter-hero-shadow);
     gap: 10px;
+}
+
+.st-key-konverter-progress-actions {
+    width: 100%;
+    gap: 0.6rem;
+}
+
+.st-key-konverter-progress-actions > [data-testid="stElementContainer"] {
+    flex: 1 1 0 !important;
+    min-width: 0;
+}
+
+.st-key-konverter-progress-actions [data-testid="stButton"] {
+    width: 100%;
 }
 
 .st-key-konverter-progress-card h2 {
