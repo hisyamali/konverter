@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -37,9 +38,11 @@ PREVIEW_CACHE_LIMIT = 8
 CONV_JOB_KEY = "konverter_job"
 SESSION_COMPONENT_KEY = "konverter-session-bridge"
 SESSION_COMPONENT_PATH = Path(__file__).parent / "flask_app" / "components" / "session_bridge"
+JOB_COMPONENT_KEY = "konverter-job-bridge"
+JOB_COMPONENT_PATH = Path(__file__).parent / "flask_app" / "components" / "job_bridge"
+JOB_SWEEP_SECONDS = 900
 
-_ACTIVE_JOBS: dict[str, dict] = {}
-_ACTIVE_JOBS_LOCK = threading.Lock()
+from flask_app.services.job_registry import JOBS as _ACTIVE_JOBS, LOCK as _ACTIVE_JOBS_LOCK
 
 try:
     _SESSION_COMPONENT = components.declare_component(
@@ -49,6 +52,15 @@ try:
 except Exception:
     logger.exception("Gagal mendaftarkan komponen sesi")
     _SESSION_COMPONENT = None
+
+try:
+    _JOB_COMPONENT = components.declare_component(
+        "konverter_job_bridge",
+        path=str(JOB_COMPONENT_PATH),
+    )
+except Exception:
+    logger.exception("Gagal mendaftarkan komponen job")
+    _JOB_COMPONENT = None
 
 
 class _ConversionCancelled(Exception):
@@ -472,6 +484,8 @@ def _end_session(notice: str) -> None:
     except Exception:
         logger.exception("Gagal mengakhiri sesi login")
 
+    _discard_active_job()
+
     session_state = streamlit.session_state
     session_state["konverter_clear_cookie"] = True
     session_state["konverter_auth_notice"] = notice
@@ -573,6 +587,207 @@ def _session_refresh_token(user) -> str:
     return _payload_refresh_token(payload)
 
 
+def _job_component_value(payload=None, clear: bool = False):
+    if _JOB_COMPONENT is None:
+        return None
+
+    try:
+        value = _JOB_COMPONENT(
+            job=payload,
+            clear=bool(clear),
+            key=JOB_COMPONENT_KEY,
+            default=None,
+        )
+    except Exception:
+        logger.exception("Gagal menjalankan jembatan job")
+        return None
+
+    return value if isinstance(value, dict) else None
+
+
+def _job_bridge_payload(job) -> dict | None:
+    if not isinstance(job, dict):
+        return None
+
+    job_id = str(job.get("id") or "")
+
+    if not job_id:
+        return None
+
+    return {
+        "id": job_id,
+        "kind": str(job.get("kind") or ""),
+        "name": str(job.get("upload_name") or job.get("output_name") or ""),
+        "minimized": bool(job.get("minimized")),
+    }
+
+
+def _is_active_job(job) -> bool:
+    return isinstance(job, dict) and not job.get("finalized")
+
+
+def _clear_result_state() -> None:
+    session_state = streamlit.session_state
+
+    for key in ("output_bytes", "output_name", "output_kind", "output_job"):
+        session_state.pop(key, None)
+
+
+def _load_result_into_session(job: dict) -> bool:
+    session_state = streamlit.session_state
+    output_path = job.get("output_path")
+
+    if not output_path:
+        return False
+
+    try:
+        result_bytes = Path(output_path).read_bytes()
+    except OSError:
+        return False
+
+    session_state["output_bytes"] = result_bytes
+    session_state["output_name"] = job.get("output_name") or "hasil.xlsx"
+    session_state["output_kind"] = job.get("kind")
+    session_state["output_job"] = job.get("job_id") or job.get("id")
+    return True
+
+
+def _cleanup_job_files(job: dict) -> None:
+    for key in ("output_path", "worker_input_path"):
+        path = job.get(key)
+
+        if not path:
+            continue
+
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _cancel_active_job(job: dict) -> None:
+    if not isinstance(job, dict):
+        return
+
+    try:
+        job["cancel"].set()
+    except Exception:
+        return
+
+    with job["lock"]:
+        job["state"]["message"] = "Membatalkan..."
+
+
+def _discard_active_job() -> None:
+    """Batalkan job yang berjalan dan bersihkan state saat logout."""
+    session_state = streamlit.session_state
+    job = session_state.get(CONV_JOB_KEY)
+
+    if _is_active_job(job):
+        _cancel_active_job(job)
+        _finish_job_safe(job.get("job_id"), "failed", error="Dibatalkan karena keluar")
+    elif isinstance(job, dict):
+        _cleanup_job_files(job)
+
+        with _ACTIVE_JOBS_LOCK:
+            _ACTIVE_JOBS.pop(job.get("id"), None)
+
+    session_state.pop(CONV_JOB_KEY, None)
+    _clear_result_state()
+    session_state["konverter_bridge_clear"] = True
+
+
+def _restore_job_input_state(job: dict) -> None:
+    session_state = streamlit.session_state
+    upload_sig = job.get("upload_sig")
+
+    if upload_sig:
+        session_state["upload_sig"] = upload_sig
+
+
+def _restore_active_job(stored, user):
+    session_state = streamlit.session_state
+    job_id = str((stored or {}).get("id") or "")
+
+    if not job_id:
+        return None
+
+    with _ACTIVE_JOBS_LOCK:
+        job = _ACTIVE_JOBS.get(job_id)
+
+    if not isinstance(job, dict):
+        session_state["konverter_job_notice"] = (
+            "Konversi sebelumnya tidak dapat dilanjutkan karena server sudah dimulai ulang. "
+            "Silakan unggah dan konversi ulang."
+        )
+        return None
+
+    owner = job.get("owner_user_id")
+    current = user["id"] if user else None
+
+    if owner != current:
+        return None
+
+    job["minimized"] = bool(stored.get("minimized"))
+    session_state[CONV_JOB_KEY] = job
+    _restore_job_input_state(job)
+    session_state["konverter_page"] = "pdf" if job.get("kind") == "pdf-to-excel" else "csv"
+
+    if job.get("finalized") and not session_state.get("output_bytes"):
+        _load_result_into_session(job)
+
+    return job
+
+
+def _run_job_bridge(user) -> None:
+    """Satu-satunya tempat komponen jembatan job dirender per run."""
+    session_state = streamlit.session_state
+    job = session_state.get(CONV_JOB_KEY)
+    clear_pending = bool(session_state.pop("konverter_bridge_clear", False))
+
+    if isinstance(job, dict):
+        if job.get("finalized"):
+            has_result = bool(session_state.get("output_bytes"))
+
+            if not has_result and job.get("output_path"):
+                has_result = _load_result_into_session(job)
+
+            if has_result:
+                _job_component_value(payload=_job_bridge_payload(job))
+            else:
+                # Job yang dibatalkan/gagal tidak boleh menyisakan id basi.
+                session_state.pop(CONV_JOB_KEY, None)
+                session_state["converting"] = False
+                session_state["convert_pending"] = False
+                _job_component_value(clear=True)
+
+            return
+
+        _job_component_value(payload=_job_bridge_payload(job))
+        return
+
+    if clear_pending:
+        _job_component_value(clear=True)
+        return
+
+    value = _job_component_value()
+    stored = value.get("job") if isinstance(value, dict) else None
+
+    if not (isinstance(stored, dict) and stored.get("id")):
+        return
+
+    if _restore_active_job(stored, user) is None:
+        session_state["konverter_bridge_clear"] = True
+        streamlit.rerun()
+
+
+def _finalize_pending_job() -> None:
+    job = streamlit.session_state.get(CONV_JOB_KEY)
+
+    if _is_active_job(job) and _job_done(job):
+        _finalize_conversion(job)
+
+
 def _status_label(status: str) -> str:
     return {
         "completed": "Selesai",
@@ -608,8 +823,14 @@ def _save_upload(uploaded) -> str:
     session_state["upload_sig"] = signature
     session_state.pop(PREVIEW_CACHE_KEY, None)
     session_state.pop("convert_error", None)
-    for key in ("output_bytes", "output_name", "output_sig", "output_kind"):
-        session_state.pop(key, None)
+    _clear_result_state()
+
+    job = session_state.get(CONV_JOB_KEY)
+
+    if isinstance(job, dict) and job.get("finalized"):
+        session_state.pop(CONV_JOB_KEY, None)
+        session_state["konverter_bridge_clear"] = True
+
     return path
 
 
@@ -733,6 +954,7 @@ def _brand_row(user, back_label=None, show_login=True, show_history=True) -> Non
                 elif slot == "keluar":
                     if streamlit.button("Keluar", key="konverter-navbar-sign-out", width="stretch"):
                         store.sign_out()
+                        _discard_active_job()
                         streamlit.session_state["konverter_clear_cookie"] = True
                         streamlit.session_state["session_last_active"] = None
                         _navigate("home")
@@ -789,19 +1011,6 @@ def _render_convert_error(kind: str) -> None:
             streamlit.rerun()
 
 
-@streamlit.dialog("Konversi belum selesai", dismissible=True, on_dismiss="rerun")
-def _convert_error_dialog(message: str, level: str = "error") -> None:
-    if level == "warning":
-        streamlit.warning(message)
-    else:
-        streamlit.error(message)
-
-    streamlit.caption("File sumber tetap aman. Periksa pesan di atas, lalu klik Konversi Sekarang lagi.")
-
-    if streamlit.button("Tutup", key="konverter-dialog-close", type="primary", width="stretch"):
-        streamlit.rerun()
-
-
 def _finish_job_safe(job_id, status: str, **fields) -> None:
     if not job_id:
         return
@@ -833,13 +1042,13 @@ def _page_tool(kind: str, user, limit_mb: int) -> None:
 
     job = streamlit.session_state.get(CONV_JOB_KEY)
 
-    if job is not None and _job_done(job):
+    if _is_active_job(job) and _job_done(job):
         _finalize_conversion(job)
         job = streamlit.session_state.get(CONV_JOB_KEY)
 
+    active_job = job if _is_active_job(job) else None
     output_ready = bool(
         streamlit.session_state.get("output_bytes")
-        and streamlit.session_state.get("output_sig") == streamlit.session_state.get("upload_sig")
         and streamlit.session_state.get("output_kind") == kind
     )
     active_step = 3 if output_ready else (2 if job is not None else 1)
@@ -861,15 +1070,33 @@ def _page_tool(kind: str, user, limit_mb: int) -> None:
             streamlit.markdown(f'<p class="mb-3 mt-0 p-0 text-[1.15rem] font-black text-konverter-ink">{_escape_html(title)}</p>', unsafe_allow_html=True)
             streamlit.markdown(_steps_html(active_step), unsafe_allow_html=True)
 
-            uploaded = streamlit.file_uploader("File sumber", type=["pdf", "csv"], key="konverter-upload")
+            uploader_container = "konverter-upload-locked" if active_job is not None else "konverter-upload-active"
+
+            with streamlit.container(key=uploader_container):
+                uploaded = streamlit.file_uploader("File sumber", type=["pdf", "csv"], key="konverter-upload")
+
             preview_data = None
             input_path = None
             preview_ready = False
 
-            if uploaded is None and job is None:
-                _drop_temp_input()
+            if active_job is not None:
+                job_preview = active_job.get("preview")
 
-            if uploaded is not None:
+                if (
+                    isinstance(job_preview, dict)
+                    and job_preview
+                    and active_job.get("kind") == kind
+                ):
+                    streamlit.markdown(
+                        _preview_html(
+                            kind,
+                            job_preview,
+                            active_job.get("upload_name") or "file sumber",
+                            int(active_job.get("upload_size") or 0),
+                        ),
+                        unsafe_allow_html=True,
+                    )
+            elif uploaded is not None:
                 expected = "pdf" if kind == "pdf-to-excel" else "csv"
                 extension = Path(uploaded.name).suffix.lower().lstrip(".")
                 size_mb = uploaded.size / (1024 * 1024)
@@ -886,7 +1113,12 @@ def _page_tool(kind: str, user, limit_mb: int) -> None:
                         )
                     )
                 else:
+                    had_finalized = isinstance(job, dict) and bool(job.get("finalized"))
                     input_path = _save_upload(uploaded)
+
+                    if had_finalized and streamlit.session_state.get(CONV_JOB_KEY) is None:
+                        streamlit.rerun()
+
                     file_stat = Path(input_path).stat()
 
                     try:
@@ -903,10 +1135,25 @@ def _page_tool(kind: str, user, limit_mb: int) -> None:
                             _preview_html(kind, preview_data, uploaded.name, file_stat.st_size),
                             unsafe_allow_html=True,
                         )
+            elif job is None:
+                _drop_temp_input()
+            elif (
+                isinstance(job.get("preview"), dict)
+                and job.get("preview")
+                and job.get("kind") == kind
+            ):
+                streamlit.markdown(
+                    _preview_html(
+                        kind,
+                        job.get("preview"),
+                        job.get("upload_name") or "file sumber",
+                        int(job.get("upload_size") or 0),
+                    ),
+                    unsafe_allow_html=True,
+                )
 
             output_ready = bool(
                 streamlit.session_state.get("output_bytes")
-                and streamlit.session_state.get("output_sig") == streamlit.session_state.get("upload_sig")
                 and streamlit.session_state.get("output_kind") == kind
             )
 
@@ -916,7 +1163,7 @@ def _page_tool(kind: str, user, limit_mb: int) -> None:
                 horizontal_alignment="right",
                 vertical_alignment="center",
             ):
-                if job is not None:
+                if active_job is not None:
                     streamlit.button(
                         "Konversi berjalan...",
                         type="primary",
@@ -932,7 +1179,7 @@ def _page_tool(kind: str, user, limit_mb: int) -> None:
                     _start_conversion(kind, user, uploaded, input_path, preview_data)
                     return
 
-                if output_ready and uploaded is not None:
+                if output_ready:
                     streamlit.download_button(
                         "Unduh Excel",
                         data=streamlit.session_state["output_bytes"],
@@ -944,9 +1191,6 @@ def _page_tool(kind: str, user, limit_mb: int) -> None:
 
             if user and output_ready and streamlit.session_state.get("output_job"):
                 streamlit.caption("Hasil ini tersimpan di riwayat konversi akunmu.")
-
-    if streamlit.session_state.get(CONV_JOB_KEY) is not None:
-        _render_conversion_progress()
 
 
 def _job_done(job: dict) -> bool:
@@ -971,7 +1215,7 @@ def _job_snapshot(job: dict) -> dict:
 def _render_conversion_progress() -> None:
     job = streamlit.session_state.get(CONV_JOB_KEY)
 
-    if not isinstance(job, dict):
+    if not _is_active_job(job):
         return
 
     snapshot = _job_snapshot(job)
@@ -995,15 +1239,26 @@ def _render_conversion_progress() -> None:
         display_eta = max(0, eta - (now - eta_at))
 
     percent = snapshot["percent"]
+    percent_display = max(0, min(100, int(round(percent))))
     eta_line = ""
 
     if display_eta is not None and display_eta >= 0:
         eta_line = f"± {format_interval(display_eta)} tersisa"
 
+    if job.get("minimized"):
+        _render_mini_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled)
+    else:
+        _render_full_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled)
+
+
+def _render_full_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled) -> None:
+    file_label = job.get("upload_name") or job.get("output_name") or "file"
+
     with streamlit.container(key="konverter-progress"):
         with streamlit.container(key="konverter-progress-card"):
             streamlit.markdown(
                 "<h2>Memproses file</h2>"
+                f'<p class="konverter-progress-file">{_escape_html(file_label)}</p>'
                 f'<p class="konverter-progress-message">{_escape_html(message)}</p>'
                 f'<p class="konverter-progress-meta">{_escape_html(eta_line)}'
                 f'{" · " if eta_line else ""}berjalan {format_interval(elapsed)}</p>',
@@ -1011,30 +1266,70 @@ def _render_conversion_progress() -> None:
             )
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
             streamlit.markdown(
-                f'<p class="konverter-progress-percent">{max(0, min(100, int(round(percent))))}%</p>',
+                f'<p class="konverter-progress-percent">{percent_display}%</p>',
                 unsafe_allow_html=True,
             )
 
             if cancelled:
                 streamlit.caption("Membatalkan konversi...")
-            elif streamlit.button(
-                "Batalkan konversi",
-                key="konverter-cancel",
-                width="stretch",
-            ):
-                job["cancel"].set()
+            else:
+                if streamlit.button(
+                    "Jalankan di latar belakang",
+                    key="konverter-progress-minimize",
+                    width="stretch",
+                ):
+                    job["minimized"] = True
+                    streamlit.rerun(scope="app")
 
-                with job["lock"]:
-                    job["state"]["message"] = "Membatalkan..."
+                if streamlit.button(
+                    "Batalkan konversi",
+                    key="konverter-cancel",
+                    width="stretch",
+                ):
+                    _cancel_active_job(job)
+                    streamlit.rerun()
 
-                streamlit.rerun()
+
+def _render_mini_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled) -> None:
+    file_label = job.get("upload_name") or job.get("output_name") or "file"
+
+    with streamlit.container(key="konverter-progress-mini"):
+        with streamlit.container(key="konverter-progress-mini-card"):
+            streamlit.markdown(
+                '<p class="konverter-progress-mini-title">Konversi berjalan</p>'
+                f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>'
+                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>',
+                unsafe_allow_html=True,
+            )
+            streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
+
+            if cancelled:
+                streamlit.caption("Membatalkan...")
+            else:
+                if streamlit.button("Buka", key="konverter-progress-open", width="stretch"):
+                    job["minimized"] = False
+                    streamlit.rerun(scope="app")
+
+                if streamlit.button("Batalkan", key="konverter-progress-cancel-mini", width="stretch"):
+                    _cancel_active_job(job)
+                    streamlit.rerun()
 
 
 def _start_conversion(kind: str, user, uploaded, input_path, preview_data) -> None:
     session_state = streamlit.session_state
+    existing = session_state.get(CONV_JOB_KEY)
 
-    if session_state.get(CONV_JOB_KEY):
+    if _is_active_job(existing):
         return
+
+    if isinstance(existing, dict):
+        _cleanup_job_files(existing)
+
+        with _ACTIVE_JOBS_LOCK:
+            _ACTIVE_JOBS.pop(existing.get("id"), None)
+
+        session_state.pop(CONV_JOB_KEY, None)
+        session_state["konverter_bridge_clear"] = True
 
     if uploaded is None or not input_path or not preview_data:
         return
@@ -1042,10 +1337,32 @@ def _start_conversion(kind: str, user, uploaded, input_path, preview_data) -> No
     session_state.pop("convert_error", None)
     session_state["convert_pending"] = True
     session_state["converting"] = True
+    _clear_result_state()
 
     output_name = f"{Path(uploaded.name).stem}.xlsx"
     file_descriptor, output_path = tempfile.mkstemp(suffix=".xlsx")
     os.close(file_descriptor)
+
+    upload_sig = _signature(uploaded)
+    worker_suffix = Path(uploaded.name).suffix.lower() or ".bin"
+    worker_fd, worker_input_path = tempfile.mkstemp(suffix=worker_suffix)
+    os.close(worker_fd)
+
+    try:
+        shutil.copyfile(input_path, worker_input_path)
+    except OSError as error:
+        logger.exception("Gagal menyalin file sumber untuk konversi")
+
+        for path in (output_path, worker_input_path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+        session_state["converting"] = False
+        session_state["convert_pending"] = False
+        streamlit.error(f"Tidak dapat menyiapkan file konversi: {error}")
+        return
 
     object_id = uuid4().hex
     job_id = None
@@ -1070,8 +1387,16 @@ def _start_conversion(kind: str, user, uploaded, input_path, preview_data) -> No
         "user": user,
         "job_id": job_id,
         "input_path": input_path,
+        "worker_input_path": worker_input_path,
         "output_path": output_path,
         "output_name": output_name,
+        "upload_name": uploaded.name,
+        "upload_size": uploaded.size,
+        "upload_type": uploaded.type,
+        "upload_sig": upload_sig,
+        "owner_user_id": user["id"] if user else None,
+        "minimized": False,
+        "finalized": False,
         "preview": dict(preview_data),
         "object_id": object_id,
         "started": time.perf_counter(),
@@ -1127,10 +1452,10 @@ def _start_conversion(kind: str, user, uploaded, input_path, preview_data) -> No
                     raise _ConversionCancelled()
 
                 if kind == "csv-to-excel":
-                    convert_csv_to_excel(input_path, output_path, reporter)
+                    convert_csv_to_excel(worker_input_path, output_path, reporter)
                 else:
                     convert_pdf_to_excel(
-                        input_path,
+                        worker_input_path,
                         output_path,
                         reporter,
                         total_pages=page_count,
@@ -1160,17 +1485,24 @@ def _start_conversion(kind: str, user, uploaded, input_path, preview_data) -> No
 
 def _finalize_conversion(job: dict) -> None:
     session_state = streamlit.session_state
+
+    with job["lock"]:
+        if job.get("finalized"):
+            return
+
+        job["finalized"] = True
+
     snapshot = _job_snapshot(job)
     error = snapshot.get("error")
     cancelled = job["cancel"].is_set() or isinstance(error, _ConversionCancelled)
     kind = job.get("kind") or "pdf-to-excel"
     user = job.get("user")
     job_id = job.get("job_id")
-    output_path = job.get("output_path")
     output_name = job.get("output_name") or "hasil.xlsx"
     preview_data = job.get("preview") or {}
     message = None
     level = "error"
+    keep_result = False
 
     try:
         if cancelled:
@@ -1189,13 +1521,9 @@ def _finalize_conversion(job: dict) -> None:
                 message = f"Konversi gagal: {error}"
 
             _finish_job_safe(job_id, "failed", error=str(error))
-        else:
-            result_bytes = Path(output_path).read_bytes()
-            session_state["output_bytes"] = result_bytes
-            session_state["output_name"] = output_name
-            session_state["output_sig"] = session_state.get("upload_sig")
-            session_state["output_kind"] = kind
-            session_state["output_job"] = job_id
+        elif _load_result_into_session(job):
+            keep_result = True
+            result_bytes = session_state["output_bytes"]
 
             if user and job_id:
                 object_id = job.get("object_id") or job["id"]
@@ -1217,6 +1545,9 @@ def _finalize_conversion(job: dict) -> None:
                 except Exception as error:
                     logger.exception("Gagal menyimpan hasil ke riwayat (job=%s)", job_id)
                     streamlit.warning(f"Hasil tidak tersimpan ke riwayat: {error}")
+        else:
+            message = "Konversi gagal: hasil tidak dapat dibaca."
+            _finish_job_safe(job_id, "failed", error=message)
     except Exception as error:
         logger.exception("Gagal menyelesaikan konversi (job=%s)", job_id)
         message = f"Konversi gagal: {error}"
@@ -1227,22 +1558,27 @@ def _finalize_conversion(job: dict) -> None:
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=1)
 
-        if output_path:
-            try:
-                os.unlink(output_path)
-            except OSError:
-                pass
+        if not keep_result:
+            _cleanup_job_files(job)
 
-        with _ACTIVE_JOBS_LOCK:
-            _ACTIVE_JOBS.pop(job.get("id"), None)
+            with _ACTIVE_JOBS_LOCK:
+                _ACTIVE_JOBS.pop(job.get("id"), None)
 
-        session_state.pop(CONV_JOB_KEY, None)
-        session_state["converting"] = False
-        session_state["convert_pending"] = False
+            if streamlit.session_state.get(CONV_JOB_KEY) is job:
+                streamlit.session_state.pop(CONV_JOB_KEY, None)
+                streamlit.session_state["konverter_bridge_clear"] = True
+
+        streamlit.session_state["converting"] = False
+        streamlit.session_state["convert_pending"] = False
 
     if message:
         _set_convert_error(kind, message, level)
-        _convert_error_dialog(message, level)
+
+    if not keep_result:
+        # Rerun agar jembatan job (localStorage) dibersihkan pada run berikutnya
+        # tanpa memanggil komponen dua kali dalam satu run. Pesan error tetap
+        # tampil sebagai peringatan inline lewat _render_convert_error.
+        streamlit.rerun()
 
 
 def _sweep_stale_jobs() -> None:
@@ -1252,22 +1588,28 @@ def _sweep_stale_jobs() -> None:
         stale = [
             job
             for job in _ACTIVE_JOBS.values()
-            if job.get("done_at") and now - job["done_at"] > 900
+            if job.get("done_at") and now - job["done_at"] > JOB_SWEEP_SECONDS
         ]
 
         for job in stale:
             _ACTIVE_JOBS.pop(job.get("id"), None)
 
+    if not stale:
+        return
+
+    stale_ids = {job.get("id") for job in stale}
+
     for job in stale:
-        output_path = job.get("output_path")
+        _cleanup_job_files(job)
 
-        if not output_path:
-            continue
+    session_state = streamlit.session_state
+    current = session_state.get(CONV_JOB_KEY)
 
-        try:
-            os.unlink(output_path)
-        except OSError:
-            pass
+    if isinstance(current, dict) and current.get("id") in stale_ids:
+        session_state.pop(CONV_JOB_KEY, None)
+        _clear_result_state()
+        session_state["konverter_bridge_clear"] = True
+
 
 def _page_auth() -> None:
     _brand_row(None, back_label="← Kembali", show_login=False)
@@ -1519,6 +1861,14 @@ if __name__ == "__main__":
     if user is None and streamlit.session_state.get("konverter_page") == "history":
         streamlit.session_state["konverter_page"] = "auth"
 
+    _run_job_bridge(user)
+    _finalize_pending_job()
+
+    notice = streamlit.session_state.pop("konverter_job_notice", None)
+
+    if notice:
+        streamlit.warning(notice)
+
     page = streamlit.session_state.setdefault("konverter_page", "home")
     limit_mb = USER_MAX_MB if user else GUEST_MAX_MB
 
@@ -1536,3 +1886,5 @@ if __name__ == "__main__":
             _page_auth()
     else:
         _page_home(user, limit_mb)
+
+    _render_conversion_progress()

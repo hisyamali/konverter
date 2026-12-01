@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    (function () {
+      "use strict";
+
+      var STORAGE_KEY = "konverter_job";
+      var lastSent = null;
+
+      function post(type, payload) {
+        var message = { isStreamlitMessage: true, type: type };
+        if (payload) {
+          Object.keys(payload).forEach(function (key) {
+            message[key] = payload[key];
+          });
+        }
+        window.parent.postMessage(message, "*");
+      }
+
+      function readJob() {
+        try {
+          var raw = window.localStorage.getItem(STORAGE_KEY);
+          if (!raw) {
+            return null;
+          }
+
+          var parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== "object" || !parsed.id) {
+            return null;
+          }
+
+          return {
+            id: String(parsed.id),
+            kind: String(parsed.kind || ""),
+            name: String(parsed.name || ""),
+            minimized: Boolean(parsed.minimized),
+          };
+        } catch (error) {
+          return null;
+        }
+      }
+
+      function writeJob(job) {
+        var normalized = {
+          id: String(job.id),
+          kind: String(job.kind || ""),
+          name: String(job.name || ""),
+          minimized: Boolean(job.minimized),
+        };
+
+        try {
+          if (JSON.stringify(readJob()) === JSON.stringify(normalized)) {
+            return;
+          }
+
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+        } catch (error) {
+          // localStorage bisa diblokir; abaikan.
+        }
+      }
+
+      function removeJob() {
+        try {
+          window.localStorage.removeItem(STORAGE_KEY);
+        } catch (error) {
+          // abaikan
+        }
+      }
+
+      function handleRender(args) {
+        args = args || {};
+
+        if (args.clear) {
+          removeJob();
+        } else if (args.job && typeof args.job === "object" && args.job.id) {
+          writeJob(args.job);
+        }
+
+        var value = { job: readJob() };
+        var stable = JSON.stringify(value);
+
+        if (stable === lastSent) {
+          return;
+        }
+
+        lastSent = stable;
+        post("streamlit:setComponentValue", { value: value, dataType: "json" });
+      }
+
+      window.addEventListener("message", function (event) {
+        var data = event.data;
+
+        if (!data || data.type !== "streamlit:render") {
+          return;
+        }
+
+        handleRender(data.args);
+      });
+
+      post("streamlit:componentReady", { apiVersion: 1 });
+      post("streamlit:setFrameHeight", { height: 0 });
+
+      handleRender({});
+    })();
+  </script>
+</body>
+</html>

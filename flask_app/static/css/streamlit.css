@@ -165,6 +165,25 @@ div[data-baseweb="popover"] li {
     transform: translateY(-1px);
 }
 
+/* Tombol utama (Konversi Sekarang & Unduh) tanpa bayangan. */
+.st-key-konverter-convert button,
+.st-key-konverter-download button,
+[data-testid="stDownloadButton"] button {
+    box-shadow: none !important;
+}
+
+.st-key-konverter-convert button:hover,
+.st-key-konverter-download button:hover,
+[data-testid="stDownloadButton"] button:hover {
+    box-shadow: none !important;
+}
+
+.st-key-konverter-convert button:disabled,
+.st-key-konverter-download button:disabled,
+[data-testid="stDownloadButton"] button:disabled {
+    box-shadow: none !important;
+}
+
 .stButton > button [data-testid="stMarkdownContainer"],
 [data-testid="stButton"] button [data-testid="stMarkdownContainer"],
 .stDownloadButton > button [data-testid="stMarkdownContainer"],
@@ -714,6 +733,14 @@ div[data-baseweb="popover"] li {
     color: var(--color-konverter-ink);
 }
 
+.konverter-progress-file {
+    margin: 8px 0 0;
+    font-size: 0.88rem;
+    font-weight: 800;
+    color: var(--color-konverter-emphasis);
+    overflow-wrap: anywhere;
+}
+
 .konverter-progress-message {
     margin: 10px 0 4px;
     font-size: 0.94rem;
@@ -748,3 +775,80 @@ div[data-baseweb="popover"] li {
     border-color: var(--color-konverter-danger);
     background: var(--color-konverter-danger-soft);
 }
+
+/* Unggahan dikunci selama konversi berjalan. */
+.st-key-konverter-upload-locked {
+    pointer-events: none;
+    opacity: 0.65;
+}
+
+/* Pill progres saat konversi dijalankan di latar belakang. */
+.st-key-konverter-progress-mini {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 99998;
+    width: min(300px, calc(100vw - 36px));
+    margin: 0;
+}
+
+.st-key-konverter-progress-mini-card {
+    padding: 16px;
+    border-radius: 20px;
+    background: var(--color-konverter-card);
+    border: 1px solid var(--color-konverter-border);
+    box-shadow: var(--konverter-hero-shadow);
+    gap: 8px;
+}
+
+.konverter-progress-mini-title {
+    margin: 0;
+    font-size: 0.78rem;
+    font-weight: 900;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-konverter-blue-ink);
+}
+
+.konverter-progress-mini-file {
+    margin: 4px 0 0;
+    font-size: 0.88rem;
+    font-weight: 800;
+    color: var(--color-konverter-ink);
+    overflow-wrap: anywhere;
+}
+
+.konverter-progress-mini-meta {
+    margin: 2px 0 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--color-konverter-faint);
+}
+
+.st-key-konverter-progress-mini-card [data-testid="stProgress"] > div > div > div {
+    background: linear-gradient(90deg, #1b49d8, #4b8bff);
+}
+
+.st-key-konverter-progress-mini-card button {
+    min-height: 42px;
+    border-radius: 14px !important;
+    font-size: 0.86rem !important;
+    box-shadow: none !important;
+}
+
+.st-key-konverter-progress-open button {
+    background: var(--konverter-button-image) !important;
+    color: #ffffff !important;
+    border: 0 !important;
+}
+
+.st-key-konverter-progress-cancel-mini button {
+    background: var(--color-konverter-card) !important;
+    border: 1px solid var(--color-konverter-danger) !important;
+    color: var(--color-konverter-danger) !important;
+}
+
+.st-key-konverter-progress-cancel-mini button:hover {
+    background: var(--color-konverter-danger-soft) !important;
+}
+
