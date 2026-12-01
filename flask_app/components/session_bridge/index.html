@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    (function () {
+      "use strict";
+
+      var STORAGE_KEY = "konverter_session";
+      var lastSent = null;
+      var expiredPending = false;
+
+      function nowSeconds() {
+        return Math.floor(Date.now() / 1000);
+      }
+
+      function post(type, payload) {
+        var message = { isStreamlitMessage: true, type: type };
+        if (payload) {
+          Object.keys(payload).forEach(function (key) {
+            message[key] = payload[key];
+          });
+        }
+        window.parent.postMessage(message, "*");
+      }
+
+      function sendValue(value) {
+        var serialized = JSON.stringify(value);
+
+        if (serialized === lastSent) {
+          return;
+        }
+
+        lastSent = serialized;
+        post("streamlit:setComponentValue", { value: value, dataType: "json" });
+      }
+
+      function readCookie() {
+        var match = document.cookie.match(/(?:^|;\s*)konverter_session=([^;]+)/);
+
+        if (!match) {
+          return null;
+        }
+
+        try {
+          return decodeURIComponent(match[1]);
+        } catch (error) {
+          return null;
+        }
+      }
+
+      function clearCookie() {
+        var suffix = "; path=/; max-age=0; SameSite=Lax";
+
+        if (window.location.protocol === "https:") {
+          suffix += "; Secure";
+        }
+
+        document.cookie = "konverter_session=" + suffix;
+      }
+
+      function parsePayload(raw) {
+        if (!raw) {
+          return null;
+        }
+
+        try {
+          var parsed = JSON.parse(raw);
+          return parsed && typeof parsed === "object" ? parsed : null;
+        } catch (error) {
+          return null;
+        }
+      }
+
+      function readRaw() {
+        try {
+          var stored = window.localStorage.getItem(STORAGE_KEY);
+
+          if (stored) {
+            return stored;
+          }
+        } catch (error) {
+          // localStorage bisa diblokir; pakai cookie sebagai cadangan.
+        }
+
+        return readCookie();
+      }
+
+      function readPayload() {
+        return parsePayload(readRaw());
+      }
+
+      function writePayload(payload) {
+        var raw = JSON.stringify(payload);
+
+        try {
+          window.localStorage.setItem(STORAGE_KEY, raw);
+          clearCookie();
+          return;
+        } catch (error) {
+          // Lanjut ke cookie bila localStorage tidak tersedia.
+        }
+
+        var suffix = "; path=/; max-age=31536000; SameSite=Lax";
+
+        if (window.location.protocol === "https:") {
+          suffix += "; Secure";
+        }
+
+        document.cookie = "konverter_session=" + encodeURIComponent(raw) + suffix;
+      }
+
+      function removePayload() {
+        try {
+          window.localStorage.removeItem(STORAGE_KEY);
+        } catch (error) {
+          // abaikan
+        }
+
+        clearCookie();
+      }
+
+      function lastActive(payload) {
+        var value = Number(payload && payload.last_active);
+
+        return Number.isFinite(value) ? value : 0;
+      }
+
+      function isExpired(payload, idleSeconds) {
+        var activeAt = lastActive(payload);
+
+        if (activeAt <= 0) {
+          return true;
+        }
+
+        return nowSeconds() - activeAt > idleSeconds;
+      }
+
+      function stableValue(status, payload) {
+        var copy = null;
+
+        if (payload) {
+          copy = {};
+
+          Object.keys(payload).forEach(function (key) {
+            if (key !== "last_active") {
+              copy[key] = payload[key];
+            }
+          });
+        }
+
+        return JSON.stringify({ status: status, payload: copy });
+      }
+
+      function handleRender(args) {
+        args = args || {};
+
+        var idleSeconds = Number(args.idle_seconds) > 0 ? Number(args.idle_seconds) : 14400;
+        var payloadArg = args.payload && typeof args.payload === "object" ? args.payload : null;
+        var shouldClear = Boolean(args.clear);
+        var status = "empty";
+        var payload = readPayload();
+
+        if (shouldClear) {
+          expiredPending = false;
+          removePayload();
+          payload = null;
+        } else if (payload && isExpired(payload, idleSeconds)) {
+          expiredPending = true;
+          removePayload();
+          payload = null;
+          status = "expired";
+        } else if (expiredPending) {
+          status = "expired";
+        } else if (payloadArg) {
+          expiredPending = false;
+          payload = {};
+
+          Object.keys(payloadArg).forEach(function (key) {
+            payload[key] = payloadArg[key];
+          });
+
+          payload.last_active = nowSeconds();
+          writePayload(payload);
+        }
+
+        if (payload && status !== "expired") {
+          status = "ok";
+        }
+
+        var value = { status: status, payload: payload };
+        var stable = stableValue(status, payload);
+
+        if (stable === lastSent) {
+          return;
+        }
+
+        lastSent = stable;
+        post("streamlit:setComponentValue", { value: value, dataType: "json" });
+      }
+
+      window.addEventListener("message", function (event) {
+        var data = event.data;
+
+        if (!data || data.type !== "streamlit:render") {
+          return;
+        }
+
+        handleRender(data.args);
+      });
+
+      post("streamlit:componentReady", { apiVersion: 1 });
+      post("streamlit:setFrameHeight", { height: 0 });
+
+      handleRender({});
+    })();
+  </script>
+</body>
+</html>
