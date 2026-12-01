@@ -1260,8 +1260,8 @@ def _render_full_progress(job, message, eta_line, percent, percent_display, elap
                 "<h2>Memproses file</h2>"
                 f'<p class="konverter-progress-file">{_escape_html(file_label)}</p>'
                 f'<p class="konverter-progress-message">{_escape_html(message)}</p>'
-                f'<p class="konverter-progress-meta">{_escape_html(eta_line)}'
-                f'{" · " if eta_line else ""}berjalan {format_interval(elapsed)}</p>',
+                f'<p class="konverter-progress-meta">{_escape_html(eta_line)}</p>'
+                f'<p class="konverter-progress-elapsed">berjalan {format_interval(elapsed)}</p>',
                 unsafe_allow_html=True,
             )
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
@@ -1304,7 +1304,8 @@ def _render_mini_progress(job, message, eta_line, percent, percent_display, elap
             streamlit.markdown(
                 '<p class="konverter-progress-mini-title">Konversi berjalan</p>'
                 f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>'
-                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>',
+                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>'
+                f'<p class="konverter-progress-elapsed">berjalan {format_interval(elapsed)}</p>',
                 unsafe_allow_html=True,
             )
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
