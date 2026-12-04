@@ -14,8 +14,10 @@ name: Keep Streamlit Awake
 
 on:
   schedule:
-    # Tiap 3 jam, menit ke-17 (hindari antrean cron di menit 0).
-    - cron: "17 */3 * * *"
+    # Lebih rajin: tiap 30 menit (menit ke-17 dan ke-47, hindari menit 0).
+    # Penjadwal GitHub tetap best-effort dan kadang menunda/membuang run, jadi
+    # frekuensi tinggi membuat peluang app tertidur 12 jam jauh lebih kecil.
+    - cron: "17,47 * * * *"
   push:
     branches: [main, staging]
     paths:
