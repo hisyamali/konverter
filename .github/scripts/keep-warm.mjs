@@ -72,15 +72,16 @@ const context = await browser.newContext({
   locale: "id-ID",
 });
 const page = await context.newPage();
+const WAKE_ATTEMPTS = 2;
 let exitCode = 0;
 
-try {
-  log(`membuka ${APP_URL}`);
+async function wakeAndWait(attempt) {
+  log(`membuka ${APP_URL} (percobaan ${attempt}/${WAKE_ATTEMPTS})`);
   await page.goto(APP_URL, { waitUntil: "domcontentloaded", timeout: 120_000 });
 
   const wakeButton = page.getByRole("button", { name: WAKE_BUTTON_NAME }).first();
   const sleeping = await wakeButton
-    .waitFor({ state: "visible", timeout: 8_000 })
+    .waitFor({ state: "visible", timeout: 20_000 })
     .then(() => true)
     .catch(() => false);
 
@@ -91,17 +92,37 @@ try {
     log("app tidak menampilkan halaman tidur (sudah bangun atau sedang cold start)");
   }
 
-  if (!(await waitForHealthy(context.request, HEALTH_TIMEOUT_MS))) {
+  return waitForHealthy(context.request, HEALTH_TIMEOUT_MS);
+}
+
+try {
+  let healthy = false;
+
+  for (let attempt = 1; attempt <= WAKE_ATTEMPTS && !healthy; attempt += 1) {
+    try {
+      healthy = await wakeAndWait(attempt);
+    } catch (error) {
+      log(`percobaan ${attempt} gagal: ${error.message}`);
+      healthy = false;
+    }
+
+    if (!healthy && attempt < WAKE_ATTEMPTS) {
+      log("app belum sehat, mencoba ulang setelah 10 detik");
+      await sleep(10_000);
+    }
+  }
+
+  if (!healthy) {
     log("GAGAL: health check tidak pernah 200 — app tidak siap.");
     exitCode = 1;
   } else {
     log(`app sehat, menahan sesi ${HOLD_SECONDS} detik agar aktivitas tercatat`);
     await sleep(HOLD_SECONDS * 1_000);
-  }
 
-  if (exitCode === 0 && !(await waitForHealthy(context.request, 30_000))) {
-    log("GAGAL: app tidak sehat lagi setelah sesi ditahan.");
-    exitCode = 1;
+    if (!(await waitForHealthy(context.request, 30_000))) {
+      log("GAGAL: app tidak sehat lagi setelah sesi ditahan.");
+      exitCode = 1;
+    }
   }
 } catch (error) {
   log(`GAGAL: ${error.message}`);

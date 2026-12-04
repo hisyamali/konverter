@@ -110,14 +110,61 @@ Workflow ini membangunkan **dua app sekaligus** (main + staging) dalam satu jadw
    - `STREAMLIT_STAGING_APP_URL` → `https://stagging-konverter.streamlit.app` (staging)
    Keduanya opsional karena workflow sudah punya nilai default.
 2. Jalankan manual sekali dari tab **Actions → Keep Streamlit Awake → Run workflow**.
-3. Setelah itu workflow berjalan otomatis tiap 3 jam untuk kedua app.
+3. Setelah itu workflow berjalan otomatis lewat cron GitHub tiap 2 jam **dan** lewat pemicu eksternal (dijelaskan di bawah).
 
-Catatan:
+#### Kenapa perlu pemicu eksternal
+
+Penjadwal `schedule` GitHub bersifat *best-effort*: saat antrean padat, run ditunda atau dibuang. Pada repo ini (29 Okt–3 Des 2026) hanya **99 dari ±280 run** yang benar-benar dijalankan (±2,8/hari, bukan 8/hari), dengan **9 jeda >12 jam** dan jeda terpanjang **23,7 jam**. Karena Streamlit tidur setelah 12 jam tanpa trafik, cron GitHub saja tidak cukup.
+
+Supaya tetap andal, workflow juga bisa dipicu lewat `workflow_dispatch` dari cron eksternal gratis (mis. **cron-job.org**) tiap 2 jam. Cron GitHub tetap dipertahankan sebagai cadangan.
+
+##### Menyiapkan cron-job.org (sekali saja)
+
+1. Buat **fine-grained personal access token** di GitHub → *Settings → Developer settings → Personal access tokens → Fine-grained tokens*:
+   - **Repository access**: Only select repositories → `hisyamali/konverter`
+   - **Permissions → Repository permissions → Actions**: Read and write
+   - **Expiration**: sesingkat yang nyaman (mis. 90 hari), catat tanggal perpanjangan
+2. Di cron-job.org buat cron job baru:
+   - **URL**: `https://api.github.com/repos/hisyamali/konverter/actions/workflows/keep-warm.yml/dispatches`
+   - **Schedule**: every 2 hours (90 menit juga boleh; harus < 12 jam)
+   - **Method**: `POST`
+   - **Headers**:
+     - `Authorization: Bearer <token>`
+     - `Accept: application/vnd.github+json`
+     - `X-GitHub-Api-Version: 2022-11-28`
+     - `Content-Type: application/json`
+     - `User-Agent: konverter-keep-warm`
+   - **Body**: `{"ref":"main"}`
+3. Simpan lalu **Test run**. Respons sukses = **HTTP 204** tanpa body. Pastikan muncul run baru di tab **Actions → Keep Streamlit Awake**.
+4. Aktifkan notifikasi email cron-job.org agar ketahuan bila token kedaluwarsa atau request gagal.
+
+Contoh uji manual dari terminal:
+
+```bash
+curl -i -X POST \
+  -H "Authorization: Bearer <token>" \
+  -H "Accept: application/vnd.github+json" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  -H "Content-Type: application/json" \
+  -H "User-Agent: konverter-keep-warm" \
+  https://api.github.com/repos/hisyamali/konverter/actions/workflows/keep-warm.yml/dispatches \
+  -d '{"ref":"main"}'
+```
+
+Catatan keamanan:
+
+- Beri token **hanya** izin *Actions: Read and write* pada satu repo ini; jangan pakai classic token dengan scope repo penuh.
+- Ganti token sebelum kedaluwarsa, lalu perbarui header di cron-job.org.
+- `ref` harus `main` karena `schedule` dan `workflow_dispatch` hanya aktif dari branch default.
+
+Catatan lain:
+
 - Workflow harus ada di branch default (`main`) agar jadwalnya aktif. Branch `staging` tidak menjalankan `schedule`, jadi jangan mengandalkan workflow terpisah di sana.
-- Repo publik memakai menit GitHub Actions gratis; repo privat memakai kuota 2.000 menit/bulan (≈960 menit di sini).
+- Repo publik memakai menit GitHub Actions gratis; repo privat memakai kuota 2.000 menit/bulan (≈1.440 menit di sini karena tiap run ±2–3 menit × 12/hari).
 - Ini bukan fitur resmi Streamlit dan bisa berhenti berfungsi bila kebijakan fair-use berubah. Pengunjung pertama setelah app tidur tetap melihat cold start.
-- GitHub menonaktifkan scheduled workflow bila repo tidak ada aktivitas selama 60 hari; jalankan manual untuk mengaktifkan lagi.
-- Debug: screenshot kegagalan diunggah sebagai artifact `keep-warm-failure`.
+- GitHub menonaktifkan scheduled workflow bila repo tidak ada aktivitas selama 60 hari; jalankan manual untuk mengaktifkan lagi. Pemicu eksternal tidak terpengaruh aturan ini.
+- Debug: screenshot kegagalan diunggah sebagai artifact `keep-warm-failure`; script mencoba dua kali sebelum menyerah.
+- Sudah diuji: app `all-convert` yang sedang tidur berhasil dibangunkan (tombol diklik otomatis, health kembali `200` dalam ±1 detik).
 
 ## Image Docker di GitHub Container Registry (GHCR)
 
