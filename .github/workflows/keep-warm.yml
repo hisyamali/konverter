@@ -14,11 +14,8 @@ name: Keep Streamlit Awake
 
 on:
   schedule:
-    # Cadangan internal: tiap 2 jam, menit ke-17 (hindari antrean cron di
-    # menit 0). Penjadwal GitHub bersifat best-effort dan sering menunda atau
-    # membuang run, jadi pemicu utama adalah cron eksternal yang memanggil
-    # workflow_dispatch (lihat README bagian keep-alive).
-    - cron: "17 */2 * * *"
+    # Tiap 3 jam, menit ke-17 (hindari antrean cron di menit 0).
+    - cron: "17 */3 * * *"
   push:
     branches: [main, staging]
     paths:
