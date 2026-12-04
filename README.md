@@ -271,12 +271,13 @@ Workflow ini membangunkan **dua app sekaligus** (main + staging) dalam satu jadw
    - `STREAMLIT_STAGING_APP_URL` → `https://stagging-konverter.streamlit.app` (staging)
    Keduanya opsional karena workflow sudah punya nilai default.
 2. Jalankan manual sekali dari tab **Actions → Keep Streamlit Awake → Run workflow**.
-3. Setelah itu workflow berjalan otomatis tiap 3 jam untuk kedua app.
+3. Setelah itu workflow berjalan otomatis tiap 30 menit untuk kedua app.
 
 Catatan:
 - Workflow harus ada di branch default (`main`) agar jadwalnya aktif. Branch `staging` tidak menjalankan `schedule`, jadi jangan mengandalkan workflow terpisah di sana.
-- Repo publik memakai menit GitHub Actions gratis; repo privat memakai kuota 2.000 menit/bulan (≈960 menit di sini).
-- Ini bukan fitur resmi Streamlit dan bisa berhenti berfungsi bila kebijakan fair-use berubah. Pengunjung pertama setelah app tidur tetap melihat cold start.
+- Jadwal dibuat rajin (tiap 30 menit) karena penjadwal GitHub bersifat *best-effort* dan kadang menunda/membuang run. Pada pengukuran 29 Okt–3 Des 2026, cron tiap 3 jam hanya berjalan ±35% (99 dari ±280 run). Dengan tiap 30 menit, meski banyak yang dibuang, app tetap dikunjungi jauh lebih sering daripada ambang tidur 12 jam.
+- Dirancang untuk **repo publik** (menit GitHub Actions gratis). Pemakaiannya ±2.900–4.300 menit/bulan, sehingga **melebihi kuota repo privat** (2.000 menit/bulan).
+- Ini bukan fitur resmi Streamlit dan bisa berhenti berfungsi bila kebijakan fair-use berubah. Pengunjung pertama setelah app tidur tetap melihat cold start. Bila app tetap pernah tertidur, jalankan manual dari tab Actions atau pertimbangkan pemicu eksternal.
 - GitHub menonaktifkan scheduled workflow bila repo tidak ada aktivitas selama 60 hari; jalankan manual untuk mengaktifkan lagi.
 - Debug: screenshot kegagalan diunggah sebagai artifact `keep-warm-failure`.
 
