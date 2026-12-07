@@ -1760,6 +1760,15 @@ def _page_history(user) -> None:
                 _render_job(job, user)
 
 
+@streamlit.dialog("Hapus konversi?")
+def _confirm_delete_job(job: dict, user) -> None:
+    streamlit.write("Hapus konversi ini beserta filenya?")
+    if streamlit.button("Ya, hapus", key=f"konverter-delete-confirm-{job['id']}"):
+        streamlit.session_state.pop(f"konverter-download-data-{job['id']}", None)
+        store.delete_job(user["id"], job)
+        streamlit.rerun()
+
+
 def _render_job(job: dict, user) -> None:
     status = job.get("status") or "completed"
     created = (job.get("created_at") or "")[:19].replace("T", " ")
@@ -1796,12 +1805,8 @@ def _render_job(job: dict, user) -> None:
     with actions[0]:
         _render_download(job)
     with actions[1]:
-        with streamlit.popover("Hapus", key=f"konverter-delete-{job['id']}"):
-            streamlit.write("Hapus konversi ini beserta filenya?")
-            if streamlit.button("Ya, hapus", key=f"konverter-delete-confirm-{job['id']}"):
-                streamlit.session_state.pop(f"konverter-download-data-{job['id']}", None)
-                store.delete_job(user["id"], job)
-                streamlit.rerun()
+        if streamlit.button("Hapus", key=f"konverter-delete-{job['id']}"):
+            _confirm_delete_job(job, user)
 
 
 def _render_download(job: dict) -> None:
