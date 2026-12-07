@@ -1796,7 +1796,7 @@ def _render_job(job: dict, user) -> None:
     with actions[0]:
         _render_download(job)
     with actions[1]:
-        with streamlit.popover("Hapus"):
+        with streamlit.popover("Hapus", key=f"konverter-delete-{job['id']}"):
             streamlit.write("Hapus konversi ini beserta filenya?")
             if streamlit.button("Ya, hapus", key=f"konverter-delete-confirm-{job['id']}"):
                 streamlit.session_state.pop(f"konverter-download-data-{job['id']}", None)

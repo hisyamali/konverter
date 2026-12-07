@@ -190,6 +190,19 @@ div[data-baseweb="popover"] li {
     box-shadow: none !important;
 }
 
+/* Riwayat: tombol "Siapkan unduhan" dan "Hapus" tanpa bayangan. */
+[class*="st-key-konverter-download-prepare-"] button,
+[class*="st-key-konverter-delete-"] button {
+    box-shadow: none !important;
+}
+
+[class*="st-key-konverter-download-prepare-"] button:hover,
+[class*="st-key-konverter-download-prepare-"] button:disabled,
+[class*="st-key-konverter-delete-"] button:hover,
+[class*="st-key-konverter-delete-"] button:disabled {
+    box-shadow: none !important;
+}
+
 .stButton > button [data-testid="stMarkdownContainer"],
 [data-testid="stButton"] button [data-testid="stMarkdownContainer"],
 .stDownloadButton > button [data-testid="stMarkdownContainer"],
