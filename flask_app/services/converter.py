@@ -130,7 +130,7 @@ PARALLEL_MEMORY_GB_PER_WORKER = float(os.environ.get("KONVERTER_MEM_GB_PER_WORKE
 PARALLEL_MEMORY_RESERVE_GB = float(os.environ.get("KONVERTER_MEM_RESERVE_GB", "0.4"))
 PARALLEL_MEMORY_FLOOR_GB = float(os.environ.get("KONVERTER_MEM_FLOOR_GB", "0.35"))
 
-PROGRESS_PAGE_STEP = int(os.environ.get("KONVERTER_PROGRESS_PAGE_STEP", "5"))
+PROGRESS_PAGE_STEP = int(os.environ.get("KONVERTER_PROGRESS_PAGE_STEP", "1"))
 WRITE_PROGRESS_ROW_STEP = int(os.environ.get("KONVERTER_WRITE_PROGRESS_ROWS", "0") or "0")
 
 _workers_override = int(os.environ.get("KONVERTER_MAX_WORKERS", "0") or "0")

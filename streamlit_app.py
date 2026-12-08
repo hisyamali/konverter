@@ -24,6 +24,7 @@ CSS_PATH = Path(__file__).parent / "flask_app" / "static" / "css" / "streamlit.c
 THEME_CSS_PATH = Path(__file__).parent / "flask_app" / "static" / "css" / "theme.css"
 TAILWIND_CSS_PATH = Path(__file__).parent / "flask_app" / "static" / "css" / "tailwind-streamlit.css"
 THEME_SCRIPT_PATH = Path(__file__).parent / "flask_app" / "static" / "js" / "theme.js"
+PROGRESS_SCRIPT_PATH = Path(__file__).parent / "flask_app" / "static" / "js" / "progress_timer.js"
 
 GUEST_MAX_MB = int(os.environ.get("KONVERTER_GUEST_MAX_UPLOAD_MB", "10") or "10")
 USER_MAX_MB = int(os.environ.get("KONVERTER_USER_MAX_UPLOAD_MB", "50") or "50")
@@ -103,6 +104,13 @@ if __name__ == "__main__":
             f"<script>{THEME_SCRIPT_PATH.read_text(encoding='utf-8')}</script>",
             height=1,
             alt="konverter-theme",
+        )
+
+    if PROGRESS_SCRIPT_PATH.exists():
+        streamlit.iframe(
+            f"<script>{PROGRESS_SCRIPT_PATH.read_text(encoding='utf-8')}</script>",
+            height=1,
+            alt="konverter-progress-timer",
         )
 
 
@@ -1251,6 +1259,14 @@ def _render_conversion_progress() -> None:
         _render_full_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled)
 
 
+def _elapsed_html(job, elapsed) -> str:
+    started_at_ms = int(job.get("started_wall", time.time()) * 1000)
+    return (
+        '<p class="konverter-progress-elapsed" data-konverter-elapsed '
+        f'data-started-at="{started_at_ms}">berjalan {format_interval(elapsed)}</p>'
+    )
+
+
 def _render_full_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled) -> None:
     file_label = job.get("upload_name") or job.get("output_name") or "file"
 
@@ -1261,7 +1277,7 @@ def _render_full_progress(job, message, eta_line, percent, percent_display, elap
                 f'<p class="konverter-progress-file">{_escape_html(file_label)}</p>'
                 f'<p class="konverter-progress-message">{_escape_html(message)}</p>'
                 f'<p class="konverter-progress-meta">{_escape_html(eta_line)}</p>'
-                f'<p class="konverter-progress-elapsed">berjalan {format_interval(elapsed)}</p>',
+                f'{_elapsed_html(job, elapsed)}',
                 unsafe_allow_html=True,
             )
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
@@ -1305,7 +1321,7 @@ def _render_mini_progress(job, message, eta_line, percent, percent_display, elap
                 '<p class="konverter-progress-mini-title">Konversi berjalan</p>'
                 f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>'
                 f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>'
-                f'<p class="konverter-progress-elapsed">berjalan {format_interval(elapsed)}</p>',
+                f'{_elapsed_html(job, elapsed)}',
                 unsafe_allow_html=True,
             )
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
