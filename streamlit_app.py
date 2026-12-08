@@ -1805,7 +1805,7 @@ def _render_job(job: dict, user) -> None:
     with actions[0]:
         _render_download(job)
     with actions[1]:
-        if streamlit.button("Hapus", key=f"konverter-delete-{job['id']}"):
+        if streamlit.button("Hapus", key=f"konverter-delete-{job['id']}", width="stretch"):
             _confirm_delete_job(job, user)
 
 
@@ -1817,14 +1817,14 @@ def _render_download(job: dict) -> None:
     download_url = store.signed_url(store.RESULT_BUCKET, job["result_path"])
 
     if download_url:
-        streamlit.link_button("Unduh", download_url)
+        streamlit.link_button("Unduh", download_url, width="stretch")
         return
 
     cache_key = f"konverter-download-data-{job['id']}"
     data = streamlit.session_state.get(cache_key)
 
     if not data:
-        if streamlit.button("Siapkan unduhan", key=f"konverter-download-prepare-{job['id']}"):
+        if streamlit.button("Siapkan unduhan", key=f"konverter-download-prepare-{job['id']}", width="stretch"):
             with streamlit.spinner("Menyiapkan file..."):
                 data = store.download_bytes(store.RESULT_BUCKET, job["result_path"])
 
@@ -1841,6 +1841,7 @@ def _render_download(job: dict) -> None:
         file_name=job.get("result_name") or "hasil.xlsx",
         mime=EXCEL_MIME,
         key=f"konverter-download-button-{job['id']}",
+        width="stretch",
     )
 
 
