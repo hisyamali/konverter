@@ -1219,6 +1219,17 @@ def _job_snapshot(job: dict) -> dict:
         }
 
 
+def _rerun_progress_card() -> None:
+    """Render ulang hanya fragment kartu progres, bukan seluruh halaman."""
+
+    try:
+        streamlit.rerun(scope="fragment")
+    except streamlit.errors.StreamlitAPIException:
+        # Fragment sedang berjalan sebagai bagian dari rerun penuh:
+        # scoping fragment tidak diizinkan, lanjutkan dengan rerun penuh.
+        streamlit.rerun()
+
+
 @streamlit.fragment(run_every=1.0)
 def _render_conversion_progress() -> None:
     job = streamlit.session_state.get(CONV_JOB_KEY)
@@ -1301,7 +1312,7 @@ def _render_full_progress(job, message, eta_line, percent, percent_display, elap
                         width="stretch",
                     ):
                         job["minimized"] = True
-                        streamlit.rerun(scope="app")
+                        _rerun_progress_card()
 
                     if streamlit.button(
                         "Batalkan konversi",
@@ -1331,7 +1342,7 @@ def _render_mini_progress(job, message, eta_line, percent, percent_display, elap
             else:
                 if streamlit.button("Buka", key="konverter-progress-open", width="stretch"):
                     job["minimized"] = False
-                    streamlit.rerun(scope="app")
+                    _rerun_progress_card()
 
                 if streamlit.button("Batalkan", key="konverter-progress-cancel-mini", width="stretch"):
                     _cancel_active_job(job)

@@ -734,9 +734,13 @@ div[data-baseweb="popover"] li {
     padding: 20px;
     background: var(--konverter-overlay-background);
     backdrop-filter: blur(2px);
+    /* Latar tembus klik agar halaman tetap bisa dipakai saat modal tampil. */
+    pointer-events: none;
 }
 
+/* Kartu penuh tetap menerima klik meski latarnya tembus. */
 .st-key-konverter-progress-card {
+    pointer-events: auto;
     width: min(430px, 100%);
     margin-left: auto !important;
     margin-right: auto !important;
@@ -746,6 +750,15 @@ div[data-baseweb="popover"] li {
     background: var(--color-konverter-card);
     box-shadow: var(--konverter-hero-shadow);
     gap: 10px;
+}
+
+/*
+ * Sembunyikan kartu penuh seketika saat pengguna memilih "Jalankan di latar
+ * belakang". Statusnya disimpan pada <html>, bukan pada node kartu, sehingga
+ * tetap tersembunyi meski Streamlit membuat ulang node saat fragment rerun.
+ */
+html[data-konverter-minimized="true"] .st-key-konverter-progress {
+    display: none !important;
 }
 
 .st-key-konverter-progress-actions {
