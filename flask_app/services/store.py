@@ -8,13 +8,15 @@ except ImportError:
     streamlit = None
 
 from flask_app.services import appwrite_store
+from flask_app.services import local_store
 from flask_app.services import supabase_store
 
 SOURCE_BUCKET = "sources"
 RESULT_BUCKET = "results"
 
-_BACKEND_MODULES = {"supabase": supabase_store, "appwrite": appwrite_store}
-_BACKEND_LABELS = {"supabase": "Supabase", "appwrite": "Appwrite"}
+_BACKEND_MODULES = {"supabase": supabase_store, "appwrite": appwrite_store, "local": local_store}
+_BACKEND_LABELS = {"supabase": "Supabase", "appwrite": "Appwrite", "local": "Database lokal"}
+_BACKEND_ALIASES = {"sqlite": "local", "local-sqlite": "local"}
 
 
 def _preference() -> str:
@@ -40,6 +42,12 @@ def provider() -> Optional[str]:
     if preference in _BACKEND_MODULES:
         return preference if _BACKEND_MODULES[preference].is_configured() else None
 
+    if preference in _BACKEND_ALIASES:
+        alias = _BACKEND_ALIASES[preference]
+        return alias if _BACKEND_MODULES[alias].is_configured() else None
+
+    # Mode auto sengaja tidak pernah memilih backend lokal: database lokal
+    # hanya untuk pengujian di mesin sendiri, bukan deployment cloud.
     for backend_name in ("supabase", "appwrite"):
         if _BACKEND_MODULES[backend_name].is_configured():
             return backend_name
@@ -217,6 +225,10 @@ def health() -> dict:
         return {"provider": None, "ok": False, "host": "", "detail": "Belum ada backend akun yang dikonfigurasi."}
 
     backend_module = _BACKEND_MODULES[backend_name]
+
+    if backend_name == "local":
+        return backend_module.health()
+
     config = backend_module._config()
 
     if backend_name == "appwrite":

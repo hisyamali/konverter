@@ -1752,9 +1752,18 @@ def _auth_error(error: Exception) -> str:
             "Server akun tidak dapat dihubungi (DNS gagal). Periksa koneksi atau konfigurasi "
             "backend di Secrets, lalu coba lagi. Kamu tetap bisa konversi sebagai tamu."
         )
-    if "invalid login credentials" in lower_text or "user_invalid_credentials" in error_type:
+    if (
+        "invalid login credentials" in lower_text
+        or "user_invalid_credentials" in error_type
+        or "kata sandi salah" in lower_text
+    ):
         return "Email atau kata sandi salah."
-    if "already registered" in lower_text or "already exists" in lower_text or "user_already_exists" in error_type:
+    if (
+        "already registered" in lower_text
+        or "already exists" in lower_text
+        or "sudah terdaftar" in lower_text
+        or "user_already_exists" in error_type
+    ):
         return "Email ini sudah terdaftar. Coba masuk."
     if "email not confirmed" in lower_text or "user_email_not_verified" in error_type:
         return "Email belum dikonfirmasi. Cek kotak masuk untuk tautan verifikasi."

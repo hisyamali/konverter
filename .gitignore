@@ -31,6 +31,8 @@ MANIFEST
 storage/outputs/*
 storage/uploads/*
 storage/logs/
+# Database akun lokal (SQLite) dan objeknya — data pengujian mesin sendiri.
+storage/local/
 
 # PyInstaller
 #   Usually these files are written by a python script from a template
