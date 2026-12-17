@@ -474,6 +474,13 @@ div[data-baseweb="popover"] li {
 .st-key-konverter-navbar [data-testid="stHorizontalBlock"] {
     align-items: center;
     gap: 10px;
+    flex-wrap: nowrap;
+}
+
+@media (max-width: 780px) {
+    .st-key-konverter-navbar [data-testid="stHorizontalBlock"] {
+        flex-wrap: wrap;
+    }
 }
 
 .konverter-brand {
@@ -520,6 +527,11 @@ div[data-baseweb="popover"] li {
     white-space: nowrap;
 }
 
+.st-key-konverter-navbar [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {
+    flex: 0 0 auto;
+    width: auto !important;
+}
+
 .st-key-konverter-navbar [data-testid="stButton"] button {
     width: 100%;
     min-height: 40px !important;
@@ -561,17 +573,19 @@ div[data-baseweb="popover"] li {
 
 .konverter-theme-toggle {
     display: flex;
-    width: 100%;
-    min-height: 40px;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
     align-items: center;
     justify-content: center;
-    padding: 6px 10px;
+    padding: 0;
     border: 1px solid rgba(255, 255, 255, 0.35);
     border-radius: 10px;
     background: transparent;
     color: rgba(255, 255, 255, 0.92);
     cursor: pointer;
     transition: background-color 140ms ease, border-color 140ms ease;
+    flex-shrink: 0;
 }
 
 .konverter-theme-toggle:hover {
@@ -640,9 +654,11 @@ div[data-baseweb="popover"] li {
 
     .st-key-konverter-navbar [data-testid="stButton"] button,
     .konverter-theme-toggle {
+        width: 34px !important;
+        height: 34px !important;
+        min-width: 34px !important;
         min-height: 34px !important;
-        padding: 4px 10px !important;
-        font-size: 0.78rem !important;
+        padding: 0 !important;
     }
 }
 
@@ -692,7 +708,11 @@ div[data-baseweb="popover"] li {
     }
 
     .konverter-theme-toggle {
-        min-width: 38px;
+        width: 34px !important;
+        height: 34px !important;
+        min-width: 34px !important;
+        min-height: 34px !important;
+        padding: 0 !important;
     }
 
     .st-key-konverter-sign-in-submit .stButton,
