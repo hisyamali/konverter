@@ -1362,18 +1362,40 @@ def _render_full_progress(job, message, eta_line, percent, percent_display, elap
                         streamlit.rerun()
 
 
+def _format_eta_remaining(eta_at: float | None, now: float) -> str | None:
+    """Format sisa waktu menjadi '± N menit N detik tersisa' jika tersedia."""
+    if eta_at is None:
+        return None
+    display_eta = max(0, eta_at - now)
+    if display_eta <= 0:
+        return None
+    menit = int(display_eta // 60)
+    detik = int(display_eta % 60)
+    if menit > 0 and detik > 0:
+        return f"± {menit} menit {detik} detik tersisa"
+    if menit > 0:
+        return f"± {menit} menit tersisa"
+    return f"± {detik} detik tersisa"
+
+
 def _render_mini_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled) -> None:
     file_label = job.get("upload_name") or job.get("output_name") or "file"
+    now = time.perf_counter()
+    snapshot = _job_snapshot(job)
+    eta_val = snapshot.get("eta") if snapshot else None
+    remaining = _format_eta_remaining(eta_val, now) if eta_val is not None else None
 
     with streamlit.container(key="konverter-progress-mini"):
         with streamlit.container(key="konverter-progress-mini-card"):
-            streamlit.markdown(
-                '<p class="konverter-progress-mini-title">Konversi berjalan</p>'
-                f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>'
-                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>'
-                f'{_elapsed_html(job, elapsed)}',
-                unsafe_allow_html=True,
-            )
+            parts = [
+                '<p class="konverter-progress-mini-title">Konversi berjalan</p>',
+                f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>',
+                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%',
+            ]
+            if remaining:
+                parts.append(f'<p class="konverter-progress-mini-eta">{remaining}</p>')
+            parts.append(f'{_elapsed_html(job, elapsed)}')
+            streamlit.markdown("".join(parts), unsafe_allow_html=True)
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
 
             if cancelled:
@@ -1391,16 +1413,22 @@ def _render_mini_progress(job, message, eta_line, percent, percent_display, elap
 def _render_mini_progress_processing(job, message, percent_display, elapsed, cancelled) -> None:
     """Render mini progress card hanya dengan tombol batalkan saat konversi berlangsung."""
     file_label = job.get("upload_name") or job.get("output_name") or "file"
+    now = time.perf_counter()
+    snapshot = _job_snapshot(job)
+    eta_val = snapshot.get("eta") if snapshot else None
+    remaining = _format_eta_remaining(eta_val, now) if eta_val is not None else None
 
     with streamlit.container(key="konverter-progress-mini"):
         with streamlit.container(key="konverter-progress-mini-card"):
-            streamlit.markdown(
-                '<p class="konverter-progress-mini-title">Konversi berjalan</p>'
-                f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>'
-                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>'
-                f'{_elapsed_html(job, elapsed)}',
-                unsafe_allow_html=True,
-            )
+            parts = [
+                '<p class="konverter-progress-mini-title">Konversi berjalan</p>',
+                f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>',
+                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%',
+            ]
+            if remaining:
+                parts.append(f'<p class="konverter-progress-mini-eta">{remaining}</p>')
+            parts.append(f'{_elapsed_html(job, elapsed)}')
+            streamlit.markdown("".join(parts), unsafe_allow_html=True)
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
 
             if cancelled:
@@ -1846,6 +1874,10 @@ def _page_history(user) -> None:
             if not jobs:
                 streamlit.info("Belum ada riwayat konversi. Mulai dari halaman Alat.")
             else:
+                # Tampilkan status tiap job di luar expander (tampilan tetap)
+                for job in jobs:
+                    _render_job(job, user)
+                # Pindahkan tombol aksi ke dalam expander agar bisa collapse
                 with streamlit.expander("Aksi", expanded=False):
                     for job in jobs:
                         _render_job_actions(job, user)
@@ -1983,6 +2015,12 @@ if __name__ == "__main__":
 
     if user is None and streamlit.session_state.get("konverter_page") == "history":
         streamlit.session_state["konverter_page"] = "auth"
+
+    # Pastikan loading state terinisialisasi di setiap rerun agar overlay selalu terlihat
+    streamlit.markdown(
+        f"<script>window.parent.__konverterLoadingState = {{active: {str(_session_is_idle()).lower()}, detail: ''}};</script>",
+        unsafe_allow_html=True,
+    )
 
     _run_job_bridge(user)
     _finalize_pending_job()
