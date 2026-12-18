@@ -347,8 +347,73 @@ div[data-baseweb="popover"] li {
     }
 }
 
+@keyframes konverter-loading-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* Overlay loading global untuk semua tombol aksi Streamlit. */
+.konverter-loading-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 99998;
+    display: none;
+    place-items: center;
+    padding: 24px;
+    background: var(--konverter-overlay-background);
+    backdrop-filter: blur(2px);
+}
+
+html[data-konverter-loading="true"] .konverter-loading-overlay {
+    display: grid;
+}
+
+.konverter-loading-card {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    width: min(300px, 100%);
+    padding: 24px 22px;
+    border: 1px solid var(--color-konverter-border);
+    border-radius: 22px;
+    background: var(--color-konverter-card);
+    box-shadow: var(--konverter-panel-shadow);
+    text-align: center;
+}
+
+.konverter-loading-spinner {
+    width: 34px;
+    height: 34px;
+    border: 3px solid var(--color-konverter-track);
+    border-top-color: var(--color-konverter-blue-ink);
+    border-radius: 50%;
+    animation: konverter-loading-spin 800ms linear infinite;
+}
+
+.konverter-loading-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 900;
+    color: var(--color-konverter-heading);
+}
+
+.konverter-loading-detail {
+    margin: 0;
+    max-width: 100%;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--color-konverter-muted);
+    overflow-wrap: anywhere;
+}
+
+.konverter-loading-detail[hidden] {
+    display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .konverter-boot-spinner {
+    .konverter-boot-spinner,
+    .konverter-loading-spinner {
         animation-duration: 2.4s;
     }
 }

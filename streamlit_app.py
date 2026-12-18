@@ -25,6 +25,7 @@ THEME_CSS_PATH = Path(__file__).parent / "flask_app" / "static" / "css" / "theme
 TAILWIND_CSS_PATH = Path(__file__).parent / "flask_app" / "static" / "css" / "tailwind-streamlit.css"
 THEME_SCRIPT_PATH = Path(__file__).parent / "flask_app" / "static" / "js" / "theme.js"
 PROGRESS_SCRIPT_PATH = Path(__file__).parent / "flask_app" / "static" / "js" / "progress_timer.js"
+LOADING_SCRIPT_PATH = Path(__file__).parent / "flask_app" / "static" / "js" / "loading_indicator.js"
 
 GUEST_MAX_MB = int(os.environ.get("KONVERTER_GUEST_MAX_UPLOAD_MB", "10") or "10")
 USER_MAX_MB = int(os.environ.get("KONVERTER_USER_MAX_UPLOAD_MB", "50") or "50")
@@ -111,6 +112,12 @@ if __name__ == "__main__":
             f"<script>{PROGRESS_SCRIPT_PATH.read_text(encoding='utf-8')}</script>",
             height=1,
             alt="konverter-progress-timer",
+        )
+
+    if LOADING_SCRIPT_PATH.exists():
+        streamlit.markdown(
+            f"<script>{LOADING_SCRIPT_PATH.read_text(encoding='utf-8')}</script>",
+            unsafe_allow_html=True,
         )
 
 
@@ -1042,6 +1049,7 @@ def _finish_job_safe(job_id, status: str, **fields) -> None:
 
 
 def _page_home(user, limit_mb: int) -> None:
+
     _brand_row(user)
 
     with streamlit.container(key="konverter-hero"):
@@ -1949,3 +1957,12 @@ if __name__ == "__main__":
         _page_home(user, limit_mb)
 
     _render_conversion_progress()
+
+    # Penanda akhir run: spinner overlay baru dilepas setelah halaman selesai
+    # diproses penuh, bukan berdasarkan timer tetap.
+    streamlit.iframe(
+        "<script>window.parent.__konverterRunToken = '"
+        f"{uuid4().hex}';</script>",
+        height=1,
+        alt="konverter-run-token",
+    )
