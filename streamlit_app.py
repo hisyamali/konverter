@@ -1874,12 +1874,9 @@ def _page_history(user) -> None:
             if not jobs:
                 streamlit.info("Belum ada riwayat konversi. Mulai dari halaman Alat.")
             else:
-                # Tampilkan status tiap job di luar expander (tampilan tetap)
                 for job in jobs:
                     _render_job(job, user)
-                # Pindahkan tombol aksi ke dalam expander agar bisa collapse
-                with streamlit.expander("Aksi", expanded=False):
-                    for job in jobs:
+                    with streamlit.expander("Aksi", expanded=False):
                         _render_job_actions(job, user)
 
 
@@ -2012,6 +2009,21 @@ if __name__ == "__main__":
         if session_token and session_token != streamlit.session_state.get("session_pushed_token"):
             streamlit.session_state["session_pushed_token"] = session_token
             streamlit.rerun()
+
+    # Jika user terdaftar dan konversi selesai, hapus isi form jika bukan di halaman form
+    if user is not None:
+        job = streamlit.session_state.get(CONV_JOB_KEY)
+        if job and job.get("finalized") and job.get("state", {}).get("done"):
+            current_page = streamlit.session_state.get("konverter_page", "home")
+            if current_page not in ("pdf", "csv"):
+                # Bersihkan state konversi agar form tidak menempel hasil lama
+                session_state = streamlit.session_state
+                session_state.pop("output_bytes", None)
+                session_state.pop("output_name", None)
+                session_state.pop("output_kind", None)
+                session_state.pop("output_job", None)
+                session_state.pop("convert_pending", None)
+                session_state.pop("converting", None)
 
     if user is None and streamlit.session_state.get("konverter_page") == "history":
         streamlit.session_state["konverter_page"] = "auth"

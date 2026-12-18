@@ -979,6 +979,12 @@ html[data-konverter-minimized="true"] .st-key-konverter-progress {
     box-shadow: none !important;
 }
 
+.konverter-progress-mini-eta {
+    font-size: 0.72rem;
+    color: #6b7280;
+    margin-top: 2px;
+}
+
 .st-key-konverter-progress-open button {
     background: var(--konverter-button-image) !important;
     color: #ffffff !important;
