@@ -120,6 +120,9 @@ if __name__ == "__main__":
             unsafe_allow_html=True,
         )
 
+# Token global untuk meng-track run aktif agar loading overlay tidak double
+_RUN_TOKEN = None
+
 
 def _escape_html(value) -> str:
     if value is None:
@@ -349,6 +352,24 @@ def _loading_html(title: str, text: str) -> str:
         f'<p class="konverter-boot-text">{_escape_html(text)}</p>'
         "</div></div>"
     )
+
+
+def _set_loading(active: bool, detail: str | None = None) -> str:
+    """Set loading state on the parent window for the overlay spinner.
+
+    Returns a run token string that can be used to track completion.
+    """
+    token = uuid4().hex
+    js = (
+        f"window.parent.__konverterLoadingState = {{"
+        f"active: {str(active).lower()}, "
+        f"token: '{token}', "
+    )
+    if detail:
+        js += f"detail: '{_escape_html(detail)}', "
+    js += "}};"
+    streamlit.markdown(f"<script>{js}</script>", unsafe_allow_html=True)
+    return token
 
 
 def _boot_html() -> str:
@@ -891,6 +912,9 @@ def _cached_preview(kind: str, path: str, size: int, modification_time_nanosecon
 
 
 def _navigate(page: str) -> None:
+    # Set loading state before navigation to prevent duplicate toggles
+    # during column reconciliation (theme toggle fix).
+    _set_loading(active=True, detail=f"Memuat {page}...")
     streamlit.session_state["konverter_page"] = page
     streamlit.rerun()
 
@@ -1049,7 +1073,6 @@ def _finish_job_safe(job_id, status: str, **fields) -> None:
 
 
 def _page_home(user, limit_mb: int) -> None:
-
     _brand_row(user)
 
     with streamlit.container(key="konverter-hero"):
@@ -1699,23 +1722,18 @@ def _page_auth() -> None:
                     if not email or not password:
                         streamlit.warning("Isi email dan kata sandi.")
                     else:
-                        loading = streamlit.empty()
-                        loading.markdown(
-                            _loading_html("Memeriksa akun...", "Menghubungkan ke server akun."),
-                            unsafe_allow_html=True,
-                        )
-
+                        token = _set_loading(active=True, detail="Memeriksa akun...")
                         try:
                             store.sign_in(email.strip(), password)
                         except Exception as error:
                             logger.exception("Login gagal")
-                            loading.empty()
                             streamlit.error(_auth_error(error))
                         else:
                             streamlit.session_state["session_last_active"] = time.time()
                             streamlit.session_state.pop("konverter_auth_notice", None)
-                            loading.empty()
                             _navigate("home")
+                        finally:
+                            _set_loading(active=False)
 
             with tab_up:
                 email = streamlit.text_input("Email baru", key="konverter-sign-up-email")
@@ -1730,17 +1748,11 @@ def _page_auth() -> None:
                     if not email or len(password) < 8:
                         streamlit.warning("Isi email dan kata sandi minimal 8 karakter.")
                     else:
-                        loading = streamlit.empty()
-                        loading.markdown(
-                            _loading_html("Membuat akun...", "Menyiapkan akun Konverter untukmu."),
-                            unsafe_allow_html=True,
-                        )
-
+                        token = _set_loading(active=True, detail="Membuat akun...")
                         try:
                             result = store.sign_up(email.strip(), password)
                         except Exception as error:
                             logger.exception("Pendaftaran akun gagal")
-                            loading.empty()
                             streamlit.error(_auth_error(error))
                         else:
                             loading.empty()
@@ -1753,6 +1765,8 @@ def _page_auth() -> None:
                                 streamlit.session_state["session_last_active"] = time.time()
                                 streamlit.session_state.pop("konverter_auth_notice", None)
                                 _navigate("home")
+                        finally:
+                            _set_loading(active=False)
 
 
 def _auth_error(error: Exception) -> str:
@@ -1960,9 +1974,15 @@ if __name__ == "__main__":
 
     # Penanda akhir run: spinner overlay baru dilepas setelah halaman selesai
     # diproses penuh, bukan berdasarkan timer tetap.
+    run_token = uuid4().hex
     streamlit.iframe(
-        "<script>window.parent.__konverterRunToken = '"
-        f"{uuid4().hex}';</script>",
+        f"<script>window.parent.__konverterRunToken = '{run_token}';</script>",
         height=1,
         alt="konverter-run-token",
+    )
+
+    # Pastikan overlay loading awalnya tersembunyi setelah rerun
+    streamlit.markdown(
+        f"<script>window.parent.__konverterLoadingState = {{active: false}};</script>",
+        unsafe_allow_html=True,
     )
