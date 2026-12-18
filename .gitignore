@@ -31,7 +31,7 @@ MANIFEST
 storage/outputs/*
 storage/uploads/*
 storage/logs/
-# Database akun lokal (SQLite) dan objeknya — data pengujian mesin sendiri.
+# Database akun lokal (PostgreSQL) dan folder objeknya — data pengujian mesin sendiri.
 storage/local/
 
 # PyInstaller

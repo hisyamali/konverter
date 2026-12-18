@@ -1,17 +1,64 @@
 import os
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
+
+import psycopg2
+import psycopg2.extensions
+from psycopg2 import sql
 
 from flask_app.services import local_store
 
+_BASE_DATABASE_URL = os.environ.get(
+    "KONVERTER_TEST_DATABASE_URL",
+    "postgresql://postgres:postgres@127.0.0.1:5432/postgres",
+)
+
+
+def _maintenance_connection():
+    return psycopg2.connect(_BASE_DATABASE_URL, connect_timeout=5)
+
+
+def _database_url_for(database_name: str) -> str:
+    parameters = psycopg2.extensions.parse_dsn(_BASE_DATABASE_URL)
+    parameters["dbname"] = database_name
+    return psycopg2.extensions.make_dsn(**parameters)
+
 
 class LocalDatabaseTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            connection = _maintenance_connection()
+        except psycopg2.OperationalError as error:
+            raise unittest.SkipTest(f"PostgreSQL lokal tidak tersedia: {error}")
+
+        connection.close()
+
     def setUp(self):
         self._temp_directory = tempfile.TemporaryDirectory()
-        root = Path(self._temp_directory.name)
-        os.environ["KONVERTER_LOCAL_DB_PATH"] = str(root / "konverter.db")
-        os.environ["KONVERTER_LOCAL_OBJECTS_PATH"] = str(root / "objects")
+        self._database_name = "konverter_test_" + uuid.uuid4().hex[:10]
+
+        connection = _maintenance_connection()
+        connection.autocommit = True
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL("CREATE DATABASE {}").format(
+                        sql.Identifier(self._database_name)
+                    )
+                )
+        finally:
+            connection.close()
+
+        os.environ["KONVERTER_LOCAL_DATABASE_URL"] = _database_url_for(
+            self._database_name
+        )
+        os.environ["KONVERTER_LOCAL_OBJECTS_PATH"] = str(
+            Path(self._temp_directory.name) / "objects"
+        )
+        local_store._SCHEMA_READY.clear()
         local_store.streamlit = None
         local_store._MEMORY_SESSION["user"] = None
         local_store._MEMORY_SESSION["token"] = None
@@ -19,9 +66,22 @@ class LocalDatabaseTestCase(unittest.TestCase):
     def tearDown(self):
         local_store._MEMORY_SESSION["user"] = None
         local_store._MEMORY_SESSION["token"] = None
-        os.environ.pop("KONVERTER_LOCAL_DB_PATH", None)
+        local_store._SCHEMA_READY.clear()
+        os.environ.pop("KONVERTER_LOCAL_DATABASE_URL", None)
         os.environ.pop("KONVERTER_LOCAL_OBJECTS_PATH", None)
         self._temp_directory.cleanup()
+
+        connection = _maintenance_connection()
+        connection.autocommit = True
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                        sql.Identifier(self._database_name)
+                    )
+                )
+        finally:
+            connection.close()
 
     def test_sign_up_sign_in_and_sign_out(self):
         signed_up = local_store.sign_up("Pengguna@Contoh.com", "password123")
@@ -94,6 +154,7 @@ class LocalDatabaseTestCase(unittest.TestCase):
         self.assertEqual(jobs[0]["status"], "completed")
         self.assertEqual(jobs[0]["result_path"], result_path)
         self.assertEqual(jobs[0]["row_count"], 1)
+        self.assertIsInstance(jobs[0]["created_at"], str)
 
         local_store.delete_job(user["id"], jobs[0])
         self.assertEqual(local_store.list_jobs(user["id"]), [])
@@ -104,6 +165,7 @@ class LocalDatabaseTestCase(unittest.TestCase):
         result = local_store.health()
         self.assertTrue(result["ok"])
         self.assertEqual(result["provider"], "local")
+        self.assertIn("PostgreSQL", result["detail"])
 
 
 if __name__ == "__main__":

@@ -15,8 +15,12 @@ SOURCE_BUCKET = "sources"
 RESULT_BUCKET = "results"
 
 _BACKEND_MODULES = {"supabase": supabase_store, "appwrite": appwrite_store, "local": local_store}
-_BACKEND_LABELS = {"supabase": "Supabase", "appwrite": "Appwrite", "local": "Database lokal"}
-_BACKEND_ALIASES = {"sqlite": "local", "local-sqlite": "local"}
+_BACKEND_LABELS = {"supabase": "Supabase", "appwrite": "Appwrite", "local": "Database lokal (PostgreSQL)"}
+_BACKEND_ALIASES = {
+    "postgres": "local",
+    "postgresql": "local",
+    "local-postgresql": "local",
+}
 
 
 def _preference() -> str:

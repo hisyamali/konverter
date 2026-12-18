@@ -1,16 +1,22 @@
-"""Backend akun lokal berbasis SQLite untuk pengujian di mesin sendiri.
+"""Backend akun lokal berbasis PostgreSQL untuk pengujian di mesin sendiri.
 
 Modul ini mengikuti antarmuka yang sama dengan ``supabase_store`` dan
-``appwrite_store`` (dipakai lewat ``store.py``), tetapi seluruh data tersimpan
-di berkas lokal: tabel ``users``/``sessions``/``jobs`` di SQLite dan objek
-storage di folder ``storage/local/objects``. Backend ini hanya dipilih secara
-eksplisit (``[app] backend = "local"`` di ``secrets.toml`` atau env var
-``KONVERTER_BACKEND=local``), tidak pernah dipilih oleh mode ``auto``,
-sehingga deployment cloud tidak terpengaruh.
+``appwrite_store`` (dipakai lewat ``store.py``), tetapi seluruh data akun
+tersimpan di database PostgreSQL lokal: tabel ``users``/``sessions``/``jobs``.
+Objek sumber dan hasil konversi disimpan di folder ``storage/local/objects``.
 
-Keamanan: kata sandi disimpan sebagai hash PBKDF2-HMAC-SHA256 dengan salt
-per pengguna; sesi memakai token acak yang disimpan di tabel ``sessions``.
-Backend ini dibuat untuk pengujian lokal, bukan untuk produksi publik.
+Backend ini hanya dipilih secara eksplisit (``[app] backend = "local"`` di
+``secrets.toml`` atau env var ``KONVERTER_BACKEND=local``), tidak pernah dipilih
+oleh mode ``auto``, sehingga deployment cloud tidak terpengaruh.
+
+Koneksi database diatur lewat ``[local] database_url`` di ``secrets.toml`` atau
+env var ``KONVERTER_LOCAL_DATABASE_URL``. Nilai bawaan mengarah ke PostgreSQL
+Laragon (``postgres``/``postgres`` di ``127.0.0.1:5432``, database
+``konverter_local``).
+
+Keamanan: kata sandi disimpan sebagai hash PBKDF2-HMAC-SHA256 dengan salt per
+pengguna; sesi memakai token acak yang disimpan di tabel ``sessions``. Backend
+ini dibuat untuk pengujian lokal, bukan untuk produksi publik.
 """
 
 import hashlib
@@ -18,11 +24,15 @@ import logging
 import os
 import re
 import secrets
-import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+
+import psycopg2
+import psycopg2.extensions
+import psycopg2.extras
+from psycopg2 import sql
 
 try:
     import streamlit
@@ -38,8 +48,12 @@ _SESSION_KEY = "_local_session"
 logger = logging.getLogger(__name__)
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-_DEFAULT_DATABASE_PATH = _REPOSITORY_ROOT / "storage" / "local" / "konverter.db"
+_DEFAULT_OBJECTS_PATH = _REPOSITORY_ROOT / "storage" / "local" / "objects"
+_DEFAULT_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:5432/konverter_local"
 _PASSWORD_ITERATIONS = 200_000
+
+# DSN yang skemanya sudah dipastikan ada pada proses ini.
+_SCHEMA_READY = set()
 
 # Cadangan memori bila berjalan di luar runtime Streamlit (skrip setup & tes).
 _MEMORY_SESSION = {"user": None, "token": None}
@@ -90,18 +104,18 @@ def _secrets_section() -> dict:
     return dict(section) if section else {}
 
 
-def _database_path() -> Path:
-    env_value = (os.environ.get("KONVERTER_LOCAL_DB_PATH") or "").strip()
+def _database_url() -> str:
+    env_value = (os.environ.get("KONVERTER_LOCAL_DATABASE_URL") or "").strip()
 
     if env_value:
-        return Path(env_value)
+        return env_value
 
-    secret_value = _secrets_section().get("db_path")
+    secret_value = _secrets_section().get("database_url")
 
     if isinstance(secret_value, str) and secret_value.strip() and "<" not in secret_value:
-        return Path(secret_value.strip())
+        return secret_value.strip()
 
-    return _DEFAULT_DATABASE_PATH
+    return _DEFAULT_DATABASE_URL
 
 
 def _objects_root() -> Path:
@@ -110,11 +124,11 @@ def _objects_root() -> Path:
     if env_value:
         return Path(env_value)
 
-    return _database_path().parent / "objects"
+    return _DEFAULT_OBJECTS_PATH
 
 
 def _config() -> dict:
-    return {"url": str(_database_path()), "anon_key": ""}
+    return {"url": _database_url(), "anon_key": ""}
 
 
 def is_configured() -> bool:
@@ -123,59 +137,71 @@ def is_configured() -> bool:
     return True
 
 
-def _ensure_schema(connection: sqlite3.Connection) -> None:
-    connection.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS users (
-            id TEXT PRIMARY KEY,
-            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        );
+def _ensure_schema(connection) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+                created_at TIMESTAMPTZ NOT NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                conversion_type TEXT NOT NULL,
+                original_name TEXT NOT NULL,
+                source_path TEXT,
+                source_size_bytes BIGINT,
+                result_name TEXT,
+                result_path TEXT,
+                output_size_bytes BIGINT,
+                status TEXT NOT NULL DEFAULT 'processing',
+                error TEXT,
+                page_count INTEGER,
+                row_count INTEGER,
+                duration_ms INTEGER,
+                created_at TIMESTAMPTZ NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            CREATE INDEX IF NOT EXISTS jobs_user_created_idx
+                ON jobs (user_id, created_at DESC)
+            """
+        )
 
-        CREATE TABLE IF NOT EXISTS sessions (
-            token TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-            created_at TEXT NOT NULL
-        );
 
-        CREATE TABLE IF NOT EXISTS jobs (
-            id TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL,
-            conversion_type TEXT NOT NULL,
-            original_name TEXT NOT NULL,
-            source_path TEXT,
-            source_size_bytes INTEGER,
-            result_name TEXT,
-            result_path TEXT,
-            output_size_bytes INTEGER,
-            status TEXT NOT NULL DEFAULT 'processing',
-            error TEXT,
-            page_count INTEGER,
-            row_count INTEGER,
-            duration_ms INTEGER,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
+def _connect():
+    database_url = _database_url()
+    connection = psycopg2.connect(database_url, connect_timeout=10)
 
-        CREATE INDEX IF NOT EXISTS jobs_user_created_idx
-            ON jobs (user_id, created_at DESC);
-        """
-    )
+    if database_url not in _SCHEMA_READY:
+        try:
+            _ensure_schema(connection)
+            connection.commit()
+        except Exception:
+            connection.close()
+            raise
 
+        _SCHEMA_READY.add(database_url)
 
-def _connect() -> sqlite3.Connection:
-    database_path = _database_path()
-    database_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(str(database_path), timeout=30)
-    connection.row_factory = sqlite3.Row
-
-    try:
-        connection.execute("PRAGMA journal_mode = WAL")
-    except sqlite3.Error:
-        pass
-
-    _ensure_schema(connection)
     return connection
 
 
@@ -223,9 +249,11 @@ def _session_user_id(token: Optional[str]) -> Optional[str]:
 
     connection = _connect()
     try:
-        row = connection.execute(
-            "SELECT user_id FROM sessions WHERE token = ?", (token,)
-        ).fetchone()
+        with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
+            cursor.execute(
+                "SELECT user_id FROM sessions WHERE token = %s", (token,)
+            )
+            row = cursor.fetchone()
     finally:
         connection.close()
 
@@ -236,10 +264,11 @@ def _create_session(user_id: str) -> str:
     token = secrets.token_urlsafe(32)
     connection = _connect()
     try:
-        connection.execute(
-            "INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)",
-            (token, user_id, _now_iso()),
-        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO sessions (token, user_id, created_at) VALUES (%s, %s, %s)",
+                (token, user_id, _now_iso()),
+            )
         connection.commit()
     finally:
         connection.close()
@@ -253,7 +282,8 @@ def _delete_session(token: Optional[str]) -> None:
 
     connection = _connect()
     try:
-        connection.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM sessions WHERE token = %s", (token,))
         connection.commit()
     finally:
         connection.close()
@@ -303,29 +333,26 @@ def create_or_update_user(email: str, password: str) -> dict:
 
     normalized_email = (email or "").strip().lower()
     password_hash = _hash_password(password)
+    user_id = uuid.uuid4().hex
     connection = _connect()
     try:
-        existing = connection.execute(
-            "SELECT id FROM users WHERE email = ?", (normalized_email,)
-        ).fetchone()
-
-        if existing:
-            connection.execute(
-                "UPDATE users SET password_hash = ? WHERE id = ?",
-                (password_hash, existing["id"]),
+        with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                INSERT INTO users (id, email, password_hash, created_at)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (email) DO UPDATE
+                    SET password_hash = EXCLUDED.password_hash
+                RETURNING id
+                """,
+                (user_id, normalized_email, password_hash, _now_iso()),
             )
-            connection.commit()
-            return {"id": existing["id"], "email": normalized_email}
-
-        user_id = uuid.uuid4().hex
-        connection.execute(
-            "INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
-            (user_id, normalized_email, password_hash, _now_iso()),
-        )
+            row = cursor.fetchone()
         connection.commit()
-        return {"id": user_id, "email": normalized_email}
     finally:
         connection.close()
+
+    return {"id": row["id"], "email": normalized_email}
 
 
 # ---------------------------------------------------------------------------
@@ -392,25 +419,18 @@ def ensure_session() -> Optional[dict]:
 
 def sign_up(email: str, password: str) -> dict:
     normalized_email = (email or "").strip().lower()
-    connection = _connect()
-    try:
-        existing = connection.execute(
-            "SELECT id FROM users WHERE email = ?", (normalized_email,)
-        ).fetchone()
-    finally:
-        connection.close()
-
-    if existing:
-        raise ValueError("Email ini sudah terdaftar. Silakan masuk.")
-
     user_id = uuid.uuid4().hex
     connection = _connect()
     try:
-        connection.execute(
-            "INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
-            (user_id, normalized_email, _hash_password(password), _now_iso()),
-        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO users (id, email, password_hash, created_at) VALUES (%s, %s, %s, %s)",
+                (user_id, normalized_email, _hash_password(password), _now_iso()),
+            )
         connection.commit()
+    except psycopg2.errors.UniqueViolation:
+        connection.rollback()
+        raise ValueError("Email ini sudah terdaftar. Silakan masuk.")
     finally:
         connection.close()
 
@@ -424,10 +444,12 @@ def sign_in(email: str, password: str) -> dict:
     normalized_email = (email or "").strip().lower()
     connection = _connect()
     try:
-        row = connection.execute(
-            "SELECT id, email, password_hash FROM users WHERE email = ?",
-            (normalized_email,),
-        ).fetchone()
+        with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
+            cursor.execute(
+                "SELECT id, email, password_hash FROM users WHERE email = %s",
+                (normalized_email,),
+            )
+            row = cursor.fetchone()
     finally:
         connection.close()
 
@@ -510,30 +532,45 @@ def remove_objects(bucket: str, paths) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _job_record(row: dict) -> dict:
+    record = {}
+
+    for column in _JOB_COLUMNS:
+        value = row.get(column)
+
+        if isinstance(value, datetime):
+            value = value.astimezone(timezone.utc).isoformat()
+
+        record[column] = value
+
+    return record
+
+
 def create_job(user_id: str, conversion_type: str, original_name: str, source_size: int,
                source_path: Optional[str]) -> Optional[str]:
     job_id = uuid.uuid4().hex
     now = _now_iso()
     connection = _connect()
     try:
-        connection.execute(
-            """
-            INSERT INTO jobs (
-                id, user_id, conversion_type, original_name, source_path,
-                source_size_bytes, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'processing', ?, ?)
-            """,
-            (
-                job_id,
-                user_id,
-                conversion_type,
-                original_name,
-                source_path,
-                int(source_size or 0),
-                now,
-                now,
-            ),
-        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO jobs (
+                    id, user_id, conversion_type, original_name, source_path,
+                    source_size_bytes, status, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, 'processing', %s, %s)
+                """,
+                (
+                    job_id,
+                    user_id,
+                    conversion_type,
+                    original_name,
+                    source_path,
+                    int(source_size or 0),
+                    now,
+                    now,
+                ),
+            )
         connection.commit()
     except Exception:
         logger.exception("Gagal membuat job lokal")
@@ -548,20 +585,24 @@ def finish_job(job_id: Optional[str], status: str, **fields) -> None:
     if not job_id:
         return
 
-    assignments = ["status = ?", "updated_at = ?"]
+    assignments = [sql.SQL("status = %s"), sql.SQL("updated_at = %s")]
     values = [status, _now_iso()]
 
     for field_name, field_value in fields.items():
         if field_name in _FINISH_JOB_FIELDS:
-            assignments.append(f"{field_name} = ?")
+            assignments.append(sql.SQL("{} = %s").format(sql.Identifier(field_name)))
             values.append(field_value)
 
     values.append(job_id)
     connection = _connect()
     try:
-        connection.execute(
-            f"UPDATE jobs SET {', '.join(assignments)} WHERE id = ?", values
-        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                sql.SQL("UPDATE jobs SET {} WHERE id = %s").format(
+                    sql.SQL(", ").join(assignments)
+                ),
+                values,
+            )
         connection.commit()
     except Exception:
         logger.exception("Gagal memperbarui job lokal %s", job_id)
@@ -572,14 +613,16 @@ def finish_job(job_id: Optional[str], status: str, **fields) -> None:
 def list_jobs(user_id: str, limit: int = 50) -> list:
     connection = _connect()
     try:
-        rows = connection.execute(
-            "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
-            (user_id, int(limit)),
-        ).fetchall()
+        with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
+            cursor.execute(
+                "SELECT * FROM jobs WHERE user_id = %s ORDER BY created_at DESC LIMIT %s",
+                (user_id, int(limit)),
+            )
+            rows = cursor.fetchall()
     finally:
         connection.close()
 
-    return [{column: row[column] for column in _JOB_COLUMNS} for row in rows]
+    return [_job_record(dict(row)) for row in rows]
 
 
 def delete_job(user_id: str, job: dict) -> None:
@@ -591,13 +634,26 @@ def delete_job(user_id: str, job: dict) -> None:
 
     connection = _connect()
     try:
-        connection.execute(
-            "DELETE FROM jobs WHERE id = ? AND user_id = ?",
-            (job.get("id"), user_id),
-        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM jobs WHERE id = %s AND user_id = %s",
+                (job.get("id"), user_id),
+            )
         connection.commit()
     finally:
         connection.close()
+
+
+def _display_host() -> str:
+    try:
+        parameters = psycopg2.extensions.parse_dsn(_database_url())
+    except Exception:
+        return "PostgreSQL"
+
+    host = parameters.get("host") or "127.0.0.1"
+    port = parameters.get("port") or "5432"
+    database_name = parameters.get("dbname") or ""
+    return f"{host}:{port}/{database_name}"
 
 
 def health() -> dict:
@@ -605,20 +661,22 @@ def health() -> dict:
     try:
         connection = _connect()
         try:
-            count = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            with connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
+                cursor.execute("SELECT COUNT(*) AS total FROM users")
+                row = cursor.fetchone()
         finally:
             connection.close()
 
         return {
             "provider": "local",
             "ok": True,
-            "host": str(_database_path()),
-            "detail": f"Database lokal SQLite siap ({count} pengguna).",
+            "host": _display_host(),
+            "detail": f"Database lokal PostgreSQL siap ({row['total']} pengguna).",
         }
     except Exception as error:
         return {
             "provider": "local",
             "ok": False,
-            "host": str(_database_path()),
+            "host": _display_host(),
             "detail": f"{type(error).__name__}: {error}",
         }

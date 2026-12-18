@@ -216,33 +216,40 @@ Alternatif Streamlit Cloud: isi **App settings → Secrets** dengan blok di atas
 
 > Fitur akun, riwayat, dan batas ukuran bertingkat hanya ada di **varian Streamlit**. UI Flask tanpa login internal — navbar-nya menampilkan tombol **Masuk** yang mengarah ke aplikasi Streamlit bila `KONVERTER_STREAMLIT_URL` diisi (batas tunggal `KONVERTER_MAX_UPLOAD_MB`).
 
-#### Opsi C — Database lokal (SQLite, untuk pengujian di mesin sendiri)
+#### Opsi C — Database lokal PostgreSQL (untuk pengujian di mesin sendiri)
 
 Tanpa jaringan dan tanpa kredensial cloud. Cocok untuk menguji login, riwayat,
-dan penyimpanan hasil saat backend cloud tidak terjangkau.
+dan penyimpanan hasil saat backend cloud tidak terjangkau, memakai PostgreSQL
+Laragon (bawaan: `postgres`/`postgres` di `127.0.0.1:5432`, database terpisah
+`konverter_local`).
 
 ```bash
 python scripts/setup_local_db.py
-# opsional: --email test@example.com --password password --db-path storage/local/konverter.db
+# opsional: --email test@example.com --password password \
+#           --database-url postgresql://postgres:postgres@127.0.0.1:5432/konverter_local
 ```
 
-Skrip membuat `storage/local/konverter.db` (tabel `users`, `sessions`, `jobs`),
-folder `storage/local/objects/` untuk file sumber/hasil, dan akun uji
-(`test@example.com` / `password`). Jalankan ulang kapan pun untuk mengatur
-ulang kata sandi akun uji. Keduanya sudah di-`.gitignore`.
+Skrip membuat database `konverter_local` bila belum ada beserta tabel `users`,
+`sessions`, `jobs`, folder `storage/local/objects/` untuk file sumber/hasil,
+dan akun uji (`test@example.com` / `password`). Jalankan ulang kapan pun untuk
+mengatur ulang kata sandi akun uji. Folder objek sudah di-`.gitignore`.
 
 Aktifkan di `.streamlit/secrets.toml`:
 
 ```toml
 [app]
 backend = "local"
+
+[local]
+database_url = "postgresql://postgres:postgres@127.0.0.1:5432/konverter_local"
 ```
 
 Catatan: backend `local` **tidak pernah dipilih** oleh `backend = "auto"` —
 harus dinyatakan eksplisit, sehingga deployment cloud tidak terpengaruh.
 Kata sandi disimpan sebagai hash PBKDF2-HMAC-SHA256 dan sesi memakai token
 acak; modulnya (`flask_app/services/local_store.py`) dibuat untuk pengujian
-lokal, bukan produksi publik.
+lokal, bukan produksi publik. Driver `psycopg2-binary` sudah ada di
+`requirements.txt`.
 
 ### Dua deployment (production + staging) dengan backend berbeda
 
