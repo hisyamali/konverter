@@ -1288,29 +1288,25 @@ def _render_conversion_progress() -> None:
 
     now = time.perf_counter()
     elapsed = now - job.get("started", now)
-    eta = snapshot["eta"]
-    eta_at = snapshot["eta_at"]
-    display_eta = eta
     cancelled = job["cancel"].is_set()
     message = snapshot["message"] or "Memproses file"
 
     if cancelled:
         message = "Membatalkan..."
 
-    if eta is not None and eta_at is not None:
-        display_eta = max(0, eta - (now - eta_at))
-
     percent = snapshot["percent"]
     percent_display = max(0, min(100, int(round(percent))))
     eta_line = ""
 
-    if display_eta is not None and display_eta >= 0:
-        eta_line = f"± {format_interval(display_eta)} tersisa"
-
-    if job.get("minimized"):
-        _render_mini_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled)
+    # Jika status processing, tampilkan mini card dengan hanya tombol batalkan
+    if job.get("status") == "processing" or snapshot["done"] is False:
+        _render_mini_progress_processing(job, message, percent_display, elapsed, cancelled)
     else:
-        _render_full_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled)
+        eta_at = snapshot["eta_at"]
+        if eta is not None and eta_at is not None:
+            display_eta = max(0, eta - (now - eta_at))
+            eta_line = f"± {format_interval(display_eta)} tersisa"
+        _render_mini_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled)
 
 
 def _elapsed_html(job, elapsed) -> str:
@@ -1387,6 +1383,29 @@ def _render_mini_progress(job, message, eta_line, percent, percent_display, elap
                     job["minimized"] = False
                     _rerun_progress_card()
 
+                if streamlit.button("Batalkan", key="konverter-progress-cancel-mini", width="stretch"):
+                    _cancel_active_job(job)
+                    streamlit.rerun()
+
+
+def _render_mini_progress_processing(job, message, percent_display, elapsed, cancelled) -> None:
+    """Render mini progress card hanya dengan tombol batalkan saat konversi berlangsung."""
+    file_label = job.get("upload_name") or job.get("output_name") or "file"
+
+    with streamlit.container(key="konverter-progress-mini"):
+        with streamlit.container(key="konverter-progress-mini-card"):
+            streamlit.markdown(
+                '<p class="konverter-progress-mini-title">Konversi berjalan</p>'
+                f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>'
+                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>'
+                f'{_elapsed_html(job, elapsed)}',
+                unsafe_allow_html=True,
+            )
+            streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
+
+            if cancelled:
+                streamlit.caption("Membatalkan...")
+            else:
                 if streamlit.button("Batalkan", key="konverter-progress-cancel-mini", width="stretch"):
                     _cancel_active_job(job)
                     streamlit.rerun()
@@ -1826,8 +1845,36 @@ def _page_history(user) -> None:
 
             if not jobs:
                 streamlit.info("Belum ada riwayat konversi. Mulai dari halaman Alat.")
-            for job in jobs:
-                _render_job(job, user)
+            else:
+                with streamlit.expander("Aksi", expanded=False):
+                    for job in jobs:
+                        _render_job_actions(job, user)
+
+
+def _render_job_actions(job: dict, user) -> None:
+    status = job.get("status") or "completed"
+
+    # Tombol hapus selalu ada
+    if streamlit.button("Hapus", key=f"konverter-delete-{job['id']}", width="stretch"):
+        _confirm_delete_job(job, user)
+
+    # Jika status processing, tampilkan tombol "Konversi Lagi"
+    if status == "processing":
+        if streamlit.button("Konversi Lagi", key=f"konverter-retry-{job['id']}", width="stretch"):
+            _start_conversion(job.get("kind", "pdf-to-excel"), user, None, None, None)
+
+    # Jika ada result_path, tampilkan tombol unduh
+    if job.get("result_path"):
+        download_url = store.signed_url(store.RESULT_BUCKET, job["result_path"])
+        if download_url:
+            streamlit.link_button("Unduh", download_url, width="stretch")
+        else:
+            if streamlit.button("Siapkan unduhan", key=f"konverter-download-prepare-{job['id']}", width="stretch"):
+                with streamlit.spinner("Menyiapkan file..."):
+                    data = store.download_bytes(store.RESULT_BUCKET, job["result_path"])
+                if data:
+                    streamlit.session_state[f"konverter-download-data-{job['id']}"] = data
+                    streamlit.rerun()
 
 
 @streamlit.dialog("Hapus konversi?")
@@ -1870,13 +1917,6 @@ def _render_job(job: dict, user) -> None:
         if job.get("error"):
             streamlit.caption(f"Alasan: {job['error']}")
         return
-
-    actions = streamlit.columns([1, 1, 2])
-    with actions[0]:
-        _render_download(job)
-    with actions[1]:
-        if streamlit.button("Hapus", key=f"konverter-delete-{job['id']}", width="stretch"):
-            _confirm_delete_job(job, user)
 
 
 def _render_download(job: dict) -> None:
