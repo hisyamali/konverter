@@ -532,6 +532,10 @@ div[data-baseweb="popover"] li {
     width: auto !important;
 }
 
+.st-key-konverter-navbar [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:has(.konverter-navbar-empty) {
+    display: none !important;
+}
+
 .st-key-konverter-navbar [data-testid="stButton"] button {
     width: 100%;
     min-height: 40px !important;
@@ -652,7 +656,12 @@ div[data-baseweb="popover"] li {
         font-size: 0.95rem;
     }
 
-    .st-key-konverter-navbar [data-testid="stButton"] button,
+    .st-key-konverter-navbar [data-testid="stButton"] button {
+        min-height: 34px !important;
+        padding: 4px 10px !important;
+        font-size: 0.78rem !important;
+    }
+
     .konverter-theme-toggle {
         width: 34px !important;
         height: 34px !important;

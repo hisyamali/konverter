@@ -921,27 +921,30 @@ def _theme_toggle_html() -> str:
     )
 
 
+_NAVBAR_EMPTY_HTML = '<span class="konverter-navbar-empty" aria-hidden="true"></span>'
+
+
 def _brand_row(user, back_label=None, show_login=True, show_history=True) -> None:
     configured = store.is_configured()
-    slots = []
-
-    if back_label:
-        slots.append("back")
-    if user and show_history:
-        slots.append("history")
+    show_back = bool(back_label)
+    show_riwayat = bool(user and show_history)
 
     if configured and user:
-        slots.append("keluar")
+        account_slot = "keluar"
     elif configured and not user and show_login:
-        slots.append("masuk")
+        account_slot = "masuk"
     elif not configured:
-        slots.append("note")
+        account_slot = "note"
+    else:
+        account_slot = None
 
-    slots.append("theme")
+    # Jumlah kolom navbar dijaga tetap agar Streamlit tidak menghapus kolom
+    # terakhir secara tertunda saat berpindah halaman (toggle tema bisa dobel).
+    slots = ("back", "history", "account", "theme")
 
     with streamlit.container(key="konverter-navbar"):
         brand_col, *action_cols = streamlit.columns(
-            [4] + [1] * len(slots), vertical_alignment="center", gap="small"
+            [4, 1, 1, 1, 1], vertical_alignment="center", gap="small"
         )
 
         with brand_col:
@@ -950,29 +953,38 @@ def _brand_row(user, back_label=None, show_login=True, show_history=True) -> Non
         for slot, col in zip(slots, action_cols):
             with col:
                 if slot == "back":
-                    if streamlit.button(back_label, key="konverter-navbar-back", width="stretch"):
-                        _navigate("home")
+                    if show_back:
+                        if streamlit.button(back_label, key="konverter-navbar-back", width="stretch"):
+                            _navigate("home")
+                    else:
+                        streamlit.markdown(_NAVBAR_EMPTY_HTML, unsafe_allow_html=True)
                 elif slot == "history":
-                    if streamlit.button("Riwayat", key="konverter-navbar-history", width="stretch"):
-                        _navigate("history")
-                elif slot == "masuk":
-                    if streamlit.button("Masuk", key="konverter-navbar-sign-in", type="primary",
-                                 width="stretch"):
-                        _navigate("auth")
-                elif slot == "keluar":
-                    if streamlit.button("Keluar", key="konverter-navbar-sign-out", width="stretch"):
-                        store.sign_out()
-                        _discard_active_job()
-                        streamlit.session_state["konverter_clear_cookie"] = True
-                        streamlit.session_state["session_last_active"] = None
-                        _navigate("home")
+                    if show_riwayat:
+                        if streamlit.button("Riwayat", key="konverter-navbar-history", width="stretch"):
+                            _navigate("history")
+                    else:
+                        streamlit.markdown(_NAVBAR_EMPTY_HTML, unsafe_allow_html=True)
+                elif slot == "account":
+                    if account_slot == "masuk":
+                        if streamlit.button("Masuk", key="konverter-navbar-sign-in", type="primary",
+                                     width="stretch"):
+                            _navigate("auth")
+                    elif account_slot == "keluar":
+                        if streamlit.button("Keluar", key="konverter-navbar-sign-out", width="stretch"):
+                            store.sign_out()
+                            _discard_active_job()
+                            streamlit.session_state["konverter_clear_cookie"] = True
+                            streamlit.session_state["session_last_active"] = None
+                            _navigate("home")
+                    elif account_slot == "note":
+                        streamlit.markdown(
+                            '<span class="konverter-navbar-badge">Login belum aktif</span>',
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        streamlit.markdown(_NAVBAR_EMPTY_HTML, unsafe_allow_html=True)
                 elif slot == "theme":
                     streamlit.markdown(_theme_toggle_html(), unsafe_allow_html=True)
-                else:
-                    streamlit.markdown(
-                        '<span class="konverter-navbar-badge">Login belum aktif</span>',
-                        unsafe_allow_html=True,
-                    )
 
 
 def _set_convert_error(kind: str, message: str, level: str = "error") -> None:
