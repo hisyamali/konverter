@@ -12,7 +12,7 @@ oleh mode ``auto``, sehingga deployment cloud tidak terpengaruh.
 Koneksi database diatur lewat ``[local] database_url`` di ``secrets.toml`` atau
 env var ``KONVERTER_LOCAL_DATABASE_URL``. Nilai bawaan mengarah ke PostgreSQL
 Laragon (``postgres``/``postgres`` di ``127.0.0.1:5432``, database
-``konverter_local``).
+``konverter``).
 
 Keamanan: kata sandi disimpan sebagai hash PBKDF2-HMAC-SHA256 dengan salt per
 pengguna; sesi memakai token acak yang disimpan di tabel ``sessions``. Backend
@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_OBJECTS_PATH = _REPOSITORY_ROOT / "storage" / "local" / "objects"
-_DEFAULT_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:5432/konverter_local"
+_DEFAULT_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:5432/konverter"
 _PASSWORD_ITERATIONS = 200_000
 
 # DSN yang skemanya sudah dipastikan ada pada proses ini.

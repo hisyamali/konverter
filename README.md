@@ -221,15 +221,15 @@ Alternatif Streamlit Cloud: isi **App settings → Secrets** dengan blok di atas
 Tanpa jaringan dan tanpa kredensial cloud. Cocok untuk menguji login, riwayat,
 dan penyimpanan hasil saat backend cloud tidak terjangkau, memakai PostgreSQL
 Laragon (bawaan: `postgres`/`postgres` di `127.0.0.1:5432`, database terpisah
-`konverter_local`).
+`konverter`).
 
 ```bash
 python scripts/setup_local_db.py
 # opsional: --email test@example.com --password password \
-#           --database-url postgresql://postgres:postgres@127.0.0.1:5432/konverter_local
+#           --database-url postgresql://postgres:postgres@127.0.0.1:5432/konverter
 ```
 
-Skrip membuat database `konverter_local` bila belum ada beserta tabel `users`,
+Skrip membuat database `konverter` bila belum ada beserta tabel `users`,
 `sessions`, `jobs`, folder `storage/local/objects/` untuk file sumber/hasil,
 dan akun uji (`test@example.com` / `password`). Jalankan ulang kapan pun untuk
 mengatur ulang kata sandi akun uji. Folder objek sudah di-`.gitignore`.
@@ -241,7 +241,7 @@ Aktifkan di `.streamlit/secrets.toml`:
 backend = "local"
 
 [local]
-database_url = "postgresql://postgres:postgres@127.0.0.1:5432/konverter_local"
+database_url = "postgresql://postgres:postgres@127.0.0.1:5432/konverter"
 ```
 
 Catatan: backend `local` **tidak pernah dipilih** oleh `backend = "auto"` —

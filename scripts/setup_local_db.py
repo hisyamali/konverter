@@ -1,13 +1,13 @@
 """Siapkan database akun lokal (PostgreSQL) untuk pengujian di mesin sendiri.
 
-Membuat database bila belum ada (default ``konverter_local`` di PostgreSQL
+Membuat database bila belum ada (default ``konverter`` di PostgreSQL
 Laragon), tabel ``users``/``sessions``/``jobs``, folder objek storage, dan akun
 uji. Skrip ini idempotent: menjalankan ulang memperbarui kata sandi akun uji.
 
 Contoh:
     python scripts/setup_local_db.py
     python scripts/setup_local_db.py --email test@example.com --password password
-    python scripts/setup_local_db.py --database-url postgresql://postgres:postgres@127.0.0.1:5432/konverter_local
+    python scripts/setup_local_db.py --database-url postgresql://postgres:postgres@127.0.0.1:5432/konverter
 """
 
 import argparse
@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPOSITORY_ROOT))
 
 def _database_name(database_url: str) -> str:
     parameters = psycopg2.extensions.parse_dsn(database_url)
-    return parameters.get("dbname") or "konverter_local"
+    return parameters.get("dbname") or "konverter"
 
 
 def _maintenance_url(database_url: str) -> str:
@@ -68,7 +68,7 @@ def main() -> int:
         "--database-url",
         default="",
         help="URL PostgreSQL (default: env KONVERTER_LOCAL_DATABASE_URL, secrets [local] database_url, "
-             "atau postgresql://postgres:postgres@127.0.0.1:5432/konverter_local)",
+             "atau postgresql://postgres:postgres@127.0.0.1:5432/konverter)",
     )
     parser.add_argument(
         "--objects-path",
