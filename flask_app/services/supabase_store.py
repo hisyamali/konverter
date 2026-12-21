@@ -478,4 +478,5 @@ def delete_job(user_id: str, job: dict) -> None:
     try:
         client.table("jobs").delete().eq("id", job["id"]).eq("user_id", user_id).execute()
     except Exception:
-        pass
+        logger.exception("Gagal menghapus job Supabase %s", job.get("id"))
+        raise

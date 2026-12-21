@@ -1,9 +1,12 @@
 import hashlib
 import json
+import logging
 import os
 import re
 from datetime import datetime, timezone
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 try:
     import requests
@@ -527,4 +530,5 @@ def delete_job(user_id: str, job_record: dict) -> None:
     try:
         table.delete_row(database_id, table_id, job_record["id"])
     except Exception:
-        pass
+        logger.exception("Gagal menghapus job Appwrite %s", job_record.get("id"))
+        raise

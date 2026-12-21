@@ -743,6 +743,9 @@ def _cancel_active_job(job: dict) -> None:
 
     with job["lock"]:
         job["state"]["message"] = "Membatalkan..."
+        job["state"]["percent"] = 0
+        job["state"]["eta"] = None
+        job["state"]["eta_at"] = None
 
 
 def _discard_active_job() -> None:
@@ -1324,20 +1327,29 @@ def _render_conversion_progress() -> None:
 
     if cancelled:
         message = "Membatalkan..."
+        # Saat dibatalkan, reset tampilan waktu & persentase ke 0 lalu
+        # tampilkan progress bar pembatalan.
+        _render_mini_cancel_progress(job, message)
+        return
 
     percent = snapshot["percent"]
     percent_display = max(0, min(100, int(round(percent))))
 
-    # ETA adalah durasi sisa saat snapshot dibuat; kurangi selisih waktunya.
+    # ETA seperti sebelum kartu mini: sisa waktu dihitung ulang tiap snapshot
+    # sehingga bisa naik/turun mengikuti laporan progres konversi.
     eta = snapshot.get("eta")
     eta_at = snapshot.get("eta_at")
-    display_eta = None
-    if eta is not None:
-        display_eta = max(0.0, float(eta) - (now - eta_at)) if eta_at is not None else float(eta)
+    display_eta = eta
+    if eta is not None and eta_at is not None:
+        display_eta = max(0, eta - (now - eta_at))
+
+    eta_line = ""
+    if display_eta is not None and display_eta >= 0:
+        eta_line = f"± {format_interval(display_eta)} tersisa"
 
     # Selama konversi berjalan selalu tampilkan kartu mini: tombol Batalkan
     # + keterangan "± N menit N detik tersisa".
-    _render_mini_progress_processing(job, message, percent_display, elapsed, cancelled, display_eta)
+    _render_mini_progress_processing(job, message, percent_display, elapsed, cancelled, eta_line)
 
 def _elapsed_html(job, elapsed) -> str:
     job_key = str(job.get("id") or job.get("job_id") or "")
@@ -1394,25 +1406,27 @@ def _render_full_progress(job, message, eta_line, percent, percent_display, elap
                         streamlit.rerun()
 
 
-def _format_eta_remaining(display_eta: float | None) -> str | None:
-    """Format durasi sisa (detik) menjadi '± N menit N detik tersisa'."""
-    if display_eta is None or display_eta <= 0:
-        return None
-    menit = int(display_eta // 60)
-    detik = int(display_eta % 60)
-    if menit > 0 and detik > 0:
-        return f"± {menit} menit {detik} detik tersisa"
-    if menit > 0:
-        return f"± {menit} menit tersisa"
-    return f"± {detik} detik tersisa"
+def _render_mini_cancel_progress(job, message="Membatalkan...") -> None:
+    """Kartu pembatalan: waktu & persentase 0, plus progress bar pembatalan."""
+    file_label = job.get("upload_name") or job.get("output_name") or "file"
+
+    with streamlit.container(key="konverter-progress-mini"):
+        with streamlit.container(key="konverter-progress-mini-card"):
+            streamlit.markdown(
+                '<p class="konverter-progress-mini-title">Membatalkan konversi</p>'
+                f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>'
+                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · 0%</p>'
+                '<p class="konverter-progress-elapsed">berjalan 0 detik</p>'
+                '<div class="konverter-cancel-progress" role="progressbar" '
+                'aria-label="Membatalkan konversi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">'
+                '<span class="konverter-cancel-progress-bar"></span>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
 
 
 def _render_mini_progress(job, message, eta_line, percent, percent_display, elapsed, cancelled) -> None:
     file_label = job.get("upload_name") or job.get("output_name") or "file"
-    now = time.perf_counter()
-    snapshot = _job_snapshot(job)
-    eta_val = snapshot.get("eta") if snapshot else None
-    remaining = _format_eta_remaining(eta_val)
 
     with streamlit.container(key="konverter-progress-mini"):
         with streamlit.container(key="konverter-progress-mini-card"):
@@ -1422,8 +1436,8 @@ def _render_mini_progress(job, message, eta_line, percent, percent_display, elap
                 f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>',
                 f'{_elapsed_html(job, elapsed)}',
             ]
-            if remaining:
-                parts.append(f'<p class="konverter-progress-mini-eta">{remaining}</p>')
+            if eta_line:
+                parts.append(f'<p class="konverter-progress-mini-eta">{_escape_html(eta_line)}</p>')
             streamlit.markdown("".join(parts), unsafe_allow_html=True)
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
 
@@ -1439,10 +1453,9 @@ def _render_mini_progress(job, message, eta_line, percent, percent_display, elap
                     streamlit.rerun()
 
 
-def _render_mini_progress_processing(job, message, percent_display, elapsed, cancelled, display_eta=None) -> None:
+def _render_mini_progress_processing(job, message, percent_display, elapsed, cancelled, eta_line="") -> None:
     """Render mini progress card hanya dengan tombol batalkan saat konversi berlangsung."""
     file_label = job.get("upload_name") or job.get("output_name") or "file"
-    remaining = _format_eta_remaining(display_eta)
 
     with streamlit.container(key="konverter-progress-mini"):
         with streamlit.container(key="konverter-progress-mini-card"):
@@ -1452,8 +1465,8 @@ def _render_mini_progress_processing(job, message, percent_display, elapsed, can
                 f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>',
                 f'{_elapsed_html(job, elapsed)}',
             ]
-            if remaining:
-                parts.append(f'<p class="konverter-progress-mini-eta">{remaining}</p>')
+            if eta_line:
+                parts.append(f'<p class="konverter-progress-mini-eta">{_escape_html(eta_line)}</p>')
             streamlit.markdown("".join(parts), unsafe_allow_html=True)
             # Nama parameternya percent_display; variabel `percent` tidak ada di fungsi ini.
             streamlit.progress(min(1.0, max(0.0, float(percent_display) / 100)))
@@ -1913,6 +1926,17 @@ def _page_history(user) -> None:
         )
 
         with streamlit.container(key="konverter-panel"):
+            feedback = streamlit.session_state.pop("konverter_history_feedback", None)
+            if isinstance(feedback, dict):
+                level = feedback.get("level")
+                message = feedback.get("message") or ""
+                if level == "error":
+                    streamlit.error(message)
+                elif level == "warning":
+                    streamlit.warning(message)
+                else:
+                    streamlit.success(message)
+
             jobs = store.list_jobs(user["id"])
 
             if not jobs:
@@ -1926,10 +1950,44 @@ def _page_history(user) -> None:
 
 def _render_job_actions(job: dict, user) -> None:
     status = job.get("status") or "completed"
+    pending_key = f"konverter-delete-pending-{job['id']}"
 
-    # Tombol hapus selalu ada
-    if streamlit.button("Hapus", key=f"konverter-delete-{job['id']}", width="stretch"):
-        _confirm_delete_job(job, user)
+    # Konfirmasi hapus ditampilkan inline di dalam Collapse (lebih andal
+    # daripada dialog saat dirender di dalam expander).
+    if streamlit.session_state.get(pending_key):
+        streamlit.markdown("Hapus konversi ini beserta filenya?")
+        confirm_col, cancel_col = streamlit.columns(2)
+        with confirm_col:
+            if streamlit.button(
+                "Ya, hapus",
+                key=f"konverter-delete-confirm-{job['id']}",
+                width="stretch",
+                type="primary",
+            ):
+                try:
+                    store.delete_job(user["id"], job)
+                except Exception as error:
+                    logger.exception("Gagal menghapus riwayat %s", job.get("id"))
+                    streamlit.session_state["konverter_history_feedback"] = {
+                        "level": "error",
+                        "message": f"Gagal menghapus riwayat: {error}",
+                    }
+                else:
+                    streamlit.session_state.pop(f"konverter-download-data-{job['id']}", None)
+                    streamlit.session_state["konverter_history_feedback"] = {
+                        "level": "success",
+                        "message": "Riwayat konversi dihapus.",
+                    }
+                streamlit.session_state.pop(pending_key, None)
+                streamlit.rerun()
+        with cancel_col:
+            if streamlit.button("Batal", key=f"konverter-delete-cancel-{job['id']}", width="stretch"):
+                streamlit.session_state.pop(pending_key, None)
+                streamlit.rerun()
+    else:
+        if streamlit.button("Hapus", key=f"konverter-delete-{job['id']}", width="stretch"):
+            streamlit.session_state[pending_key] = True
+            streamlit.rerun()
 
     # Jika status processing, tampilkan tombol "Konversi Ulang"
     if status == "processing":
@@ -1969,45 +2027,66 @@ def _retry_history_job(job: dict, user) -> None:
     if kind not in ("pdf-to-excel", "csv-to-excel"):
         kind = "pdf-to-excel" if str(kind).startswith("pdf") else "csv-to-excel"
 
-    source_path = job.get("source_path")
-    if not source_path:
-        streamlit.session_state["konverter_job_notice"] = (
-            "File sumber tidak tersedia untuk konversi ulang. Silakan unggah ulang di halaman alat."
-        )
-        _navigate("pdf" if kind == "pdf-to-excel" else "csv")
+    if _is_active_job(streamlit.session_state.get(CONV_JOB_KEY)):
+        streamlit.session_state["konverter_history_feedback"] = {
+            "level": "warning",
+            "message": "Masih ada konversi berjalan. Selesaikan atau batalkan dulu sebelum konversi ulang.",
+        }
+        streamlit.rerun()
         return
 
-    with streamlit.spinner("Menyiapkan konversi ulang..."):
-        data = store.download_bytes(store.SOURCE_BUCKET, source_path)
-        if not data:
-            streamlit.session_state["konverter_job_notice"] = (
-                "File sumber tidak dapat diambil. Silakan unggah ulang di halaman alat."
-            )
-            _navigate("pdf" if kind == "pdf-to-excel" else "csv")
-            return
+    source_path = job.get("source_path")
+    if not source_path:
+        streamlit.session_state["konverter_history_feedback"] = {
+            "level": "error",
+            "message": "File sumber tidak tersedia untuk konversi ulang. Silakan unggah ulang di halaman alat.",
+        }
+        streamlit.rerun()
+        return
 
-        name = job.get("original_name") or ("file.pdf" if kind == "pdf-to-excel" else "file.csv")
-        suffix = Path(name).suffix.lower() or (".pdf" if kind == "pdf-to-excel" else ".csv")
-        fd, input_path = tempfile.mkstemp(suffix=suffix)
-        try:
-            os.write(fd, data)
-        finally:
-            os.close(fd)
+    input_path = None
+    try:
+        with streamlit.spinner("Menyiapkan konversi ulang..."):
+            data = store.download_bytes(store.SOURCE_BUCKET, source_path)
+            if not data:
+                raise RuntimeError(
+                    "File sumber tidak dapat diambil. Silakan unggah ulang di halaman alat."
+                )
 
-        stat = Path(input_path).stat()
-        preview_data = _cached_preview(kind, input_path, stat.st_size, stat.st_mtime_ns)
+            name = job.get("original_name") or ("file.pdf" if kind == "pdf-to-excel" else "file.csv")
+            suffix = Path(name).suffix.lower() or (".pdf" if kind == "pdf-to-excel" else ".csv")
+            fd, input_path = tempfile.mkstemp(suffix=suffix)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+            except Exception:
+                try:
+                    os.unlink(input_path)
+                except OSError:
+                    pass
+                input_path = None
+                raise
+
+            stat = Path(input_path).stat()
+            preview_data = _cached_preview(kind, input_path, stat.st_size, stat.st_mtime_ns)
+            if not preview_data:
+                raise RuntimeError("Pratinjau file sumber gagal dibaca.")
+    except Exception as error:
+        logger.exception("Gagal menyiapkan konversi ulang dari riwayat %s", job.get("id"))
+        if input_path:
+            try:
+                os.unlink(input_path)
+            except OSError:
+                pass
+        streamlit.session_state["konverter_history_feedback"] = {
+            "level": "error",
+            "message": f"Gagal konversi ulang: {error}",
+        }
+        streamlit.rerun()
+        return
 
     streamlit.session_state["konverter_page"] = "pdf" if kind == "pdf-to-excel" else "csv"
     _start_conversion(kind, user, _RetryUpload(name, data), input_path, preview_data)
-
-
-@streamlit.dialog("Hapus konversi?")
-def _confirm_delete_job(job: dict, user) -> None:
-    streamlit.write("Hapus konversi ini beserta filenya?")
-    if streamlit.button("Ya, hapus", key=f"konverter-delete-confirm-{job['id']}"):
-        streamlit.session_state.pop(f"konverter-download-data-{job['id']}", None)
-        store.delete_job(user["id"], job)
-        streamlit.rerun()
 
 
 def _render_job(job: dict, user) -> None:
