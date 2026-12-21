@@ -26,8 +26,7 @@
     var guardDelay = 30000;
 
     function formatInterval(totalSeconds) {
-        // Floor (bukan round) agar label monoton naik 0,1,2,... tanpa meloncat.
-        var seconds = Math.max(0, Math.floor(totalSeconds));
+        var seconds = Math.max(1, Math.round(totalSeconds));
 
         if (seconds < 60) {
             return seconds + " detik";
@@ -151,7 +150,6 @@
 
     if (hostWindow[timerKey]) {
         hostWindow.clearInterval(hostWindow[timerKey]);
-        hostWindow.clearTimeout(hostWindow[timerKey]);
     }
 
     if (!hostWindow[clickKey]) {
@@ -159,24 +157,6 @@
         hostDocument.addEventListener("click", onHostClick, true);
     }
 
-    // Tick sejajar batas detik sejak konversi dimulai agar label berganti
-    // tepat satu detik sekali (tidak meloncat 0/2 detik seperti interval tetap).
-    function scheduleTick() {
-        var node = hostDocument.querySelector(selector);
-        var startedAt = node ? Number(node.getAttribute("data-started-at")) : 0;
-        var delay = 250;
-
-        if (startedAt && isFinite(startedAt)) {
-            var intoSecond = (Date.now() - startedAt) % 1000;
-            delay = Math.max(20, 1005 - intoSecond);
-        }
-
-        hostWindow[timerKey] = hostWindow.setTimeout(function () {
-            tick();
-            scheduleTick();
-        }, delay);
-    }
-
     tick();
-    scheduleTick();
+    hostWindow[timerKey] = hostWindow.setInterval(tick, 500);
 })();
