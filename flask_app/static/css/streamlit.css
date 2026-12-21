@@ -985,6 +985,10 @@ html[data-konverter-minimized="true"] .st-key-konverter-progress {
     margin-top: 2px;
 }
 
+.konverter-progress-elapsed {
+    font-variant-numeric: tabular-nums;
+}
+
 .st-key-konverter-progress-open button {
     background: var(--konverter-button-image) !important;
     color: #ffffff !important;

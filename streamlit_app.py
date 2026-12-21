@@ -362,8 +362,27 @@ def _set_loading(active: bool, detail: str | None = None) -> str:
     dari iframe tersebut. Mengembalikan token run.
     """
     token = uuid4().hex
-    state = {"active": bool(active), "token": token, "detail": detail or ""}
-    js = f"window.parent.__konverterLoadingState = {json.dumps(state)};"
+    active_js = json.dumps(bool(active))
+    detail_js = json.dumps(detail or "")
+    hidden_js = json.dumps(not bool(detail))
+    # Gabungkan dengan state JS yang ada (jangan menimpa startedAt/pollTimer
+    # milik polling loading_indicator.js), lalu tampilkan/sembunyikan overlay.
+    js = (
+        "var s = window.parent.__konverterLoadingState || {};"
+        f"s.active = {active_js};"
+        f"s.token = {token!r};"
+        f"s.detail = {detail_js};"
+        "if (!s.startedAt) { s.startedAt = Date.now(); }"
+        "window.parent.__konverterLoadingState = s;"
+        "var d = window.parent.document;"
+        "var el = d.getElementById('konverter-loading-overlay');"
+        "if (el) {"
+        "  var det = el.querySelector('.konverter-loading-detail');"
+        f"  if (det) {{ det.textContent = {detail_js}; det.hidden = {hidden_js}; }}"
+        "}"
+        f"if ({active_js}) {{ d.documentElement.setAttribute('data-konverter-loading', 'true'); }}"
+        "else { d.documentElement.removeAttribute('data-konverter-loading'); }"
+    )
     streamlit.iframe(f"<script>{js}</script>", height=1, alt="konverter-loading-state")
     return token
 

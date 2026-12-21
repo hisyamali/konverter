@@ -1,12 +1,22 @@
 (function () {
     "use strict";
 
-    // Overlay harus dibuat di dokumen aplikasi Streamlit itu sendiri.
-    // Di Streamlit Cloud aplikasi berjalan di iframe /~/+/, sedangkan
-    // window.parent adalah shell tanpa CSS aplikasi — overlay di sana
-    // tidak akan terlihat. Karena itu JANGAN pindah ke parent document.
+    // Script ini berjalan di dalam iframe mini Streamlit (st.iframe).
+    // Dokumen aplikasi Streamlit adalah window.parent dari iframe itu —
+    // di sanalah CSS overlay (.konverter-loading-overlay) dimuat.
+    // Overlay harus dibuat di dokumen parent, bukan di dokumen iframe.
     var hostWindow = window;
     var hostDocument = document;
+
+    if (window.parent && window.parent !== window) {
+        try {
+            hostWindow = window.parent;
+            hostDocument = hostWindow.document;
+        } catch (error) {
+            hostWindow = window;
+            hostDocument = document;
+        }
+    }
 
     var stateKey = "__konverterLoadingState";
     var boundKey = "__konverterLoadingClickBound";
