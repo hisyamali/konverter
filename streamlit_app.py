@@ -1399,11 +1399,11 @@ def _render_mini_progress(job, message, eta_line, percent, percent_display, elap
             parts = [
                 '<p class="konverter-progress-mini-title">Konversi berjalan</p>',
                 f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>',
-                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%',
+                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>',
+                f'{_elapsed_html(job, elapsed)}',
             ]
             if remaining:
                 parts.append(f'<p class="konverter-progress-mini-eta">{remaining}</p>')
-            parts.append(f'{_elapsed_html(job, elapsed)}')
             streamlit.markdown("".join(parts), unsafe_allow_html=True)
             streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
 
@@ -1429,13 +1429,14 @@ def _render_mini_progress_processing(job, message, percent_display, elapsed, can
             parts = [
                 '<p class="konverter-progress-mini-title">Konversi berjalan</p>',
                 f'<p class="konverter-progress-mini-file">{_escape_html(file_label)}</p>',
-                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%',
+                f'<p class="konverter-progress-mini-meta">{_escape_html(message)} · {percent_display}%</p>',
+                f'{_elapsed_html(job, elapsed)}',
             ]
             if remaining:
                 parts.append(f'<p class="konverter-progress-mini-eta">{remaining}</p>')
-            parts.append(f'{_elapsed_html(job, elapsed)}')
             streamlit.markdown("".join(parts), unsafe_allow_html=True)
-            streamlit.progress(min(1.0, max(0.0, float(percent) / 100)))
+            # Nama parameternya percent_display; variabel `percent` tidak ada di fungsi ini.
+            streamlit.progress(min(1.0, max(0.0, float(percent_display) / 100)))
 
             if cancelled:
                 streamlit.caption("Membatalkan...")
