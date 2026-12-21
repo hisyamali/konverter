@@ -24,6 +24,7 @@
     var minimizeButtonSelector = "[class*='st-key-konverter-progress-minimize'] button";
     var openButtonSelector = "[class*='st-key-konverter-progress-open'] button";
     var guardDelay = 30000;
+    var anchorsKey = "__konverterProgressAnchors";
 
     function formatInterval(totalSeconds) {
         var seconds = Math.max(1, Math.round(totalSeconds));
@@ -104,27 +105,64 @@
         }
     }
 
+    function readAnchors() {
+        var anchors = hostWindow[anchorsKey];
+
+        if (!anchors || typeof anchors !== "object") {
+            anchors = {};
+            hostWindow[anchorsKey] = anchors;
+        }
+
+        return anchors;
+    }
+
     function tick() {
         var nodes = hostDocument.querySelectorAll(selector);
+        var now = Date.now();
+        var anchors = readAnchors();
+        var seen = {};
 
-        if (nodes.length) {
-            var now = Date.now();
+        Array.prototype.forEach.call(nodes, function (node) {
+            var jobKey = node.getAttribute("data-konverter-job") || "default";
+            var elapsedMs = Number(node.getAttribute("data-konverter-elapsed-ms"));
+            var entry = anchors[jobKey];
 
-            Array.prototype.forEach.call(nodes, function (node) {
-                var startedAt = Number(node.getAttribute("data-started-at"));
-
-                if (!startedAt || !isFinite(startedAt)) {
+            // Anchor dihitung sekali per job dari durasi elapsed server
+            // (perf_counter), bukan dari jam dinding server. Saat fragment
+            // rerun mengganti node, anchor yang sama dipakai lagi.
+            if (!entry) {
+                if (!isFinite(elapsedMs) || elapsedMs < 0) {
                     return;
                 }
 
-                var elapsed = Math.max(0, (now - startedAt) / 1000);
-                var label = "berjalan " + formatInterval(elapsed);
+                entry = { anchor: now - elapsedMs, lastElapsed: 0 };
+                anchors[jobKey] = entry;
+            }
 
-                if (node.textContent !== label) {
-                    node.textContent = label;
-                }
-            });
-        }
+            seen[jobKey] = true;
+
+            var elapsed = Math.max(0, (now - entry.anchor) / 1000);
+
+            // Penjaga monoton: angka tidak boleh turun karena jitter.
+            if (elapsed < entry.lastElapsed) {
+                elapsed = entry.lastElapsed;
+            }
+
+            entry.lastElapsed = elapsed;
+
+            var label = "berjalan " + formatInterval(elapsed);
+
+            if (node.textContent !== label) {
+                node.textContent = label;
+            }
+        });
+
+        // Buang anchor job yang kartunya sudah tidak ada (selesai/batal).
+        Object.keys(anchors).forEach(function (key) {
+            if (!seen[key]) {
+                delete anchors[key];
+            }
+        });
 
         syncMinimized();
     }

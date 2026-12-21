@@ -1339,12 +1339,13 @@ def _render_conversion_progress() -> None:
     # + keterangan "± N menit N detik tersisa".
     _render_mini_progress_processing(job, message, percent_display, elapsed, cancelled, display_eta)
 
-
 def _elapsed_html(job, elapsed) -> str:
-    started_at_ms = int(job.get("started_wall", time.time()) * 1000)
+    job_key = str(job.get("id") or job.get("job_id") or "")
+    elapsed_ms = max(0, int(elapsed * 1000))
     return (
         '<p class="konverter-progress-elapsed" data-konverter-elapsed '
-        f'data-started-at="{started_at_ms}">berjalan {format_interval(elapsed)}</p>'
+        f'data-konverter-job="{_escape_html(job_key)}" '
+        f'data-konverter-elapsed-ms="{elapsed_ms}">berjalan {format_interval(elapsed)}</p>'
     )
 
 
